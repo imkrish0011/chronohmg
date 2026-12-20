@@ -40,6 +40,7 @@ def intervals_overlap(
 
 
 def has_temporal_shift_cue(text: str) -> bool:
+    """Return ``True`` if ``text`` expresses an explicit transition or replacement cue."""
     return bool(_SHIFT_RE.search(text))
 
 

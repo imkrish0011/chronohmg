@@ -264,6 +264,9 @@ def chain_aware_knapsack(
     else:
         pool = set(feasible)
         g_val = 0.0
+        # Maintain incremental max duplicate similarity per candidate so each step
+        # only computes one cosine dot product against the most recently added item.
+        max_dup_map: dict[str, float] = {mid: 0.0 for mid in pool}
         while pool and rem > 0:
             best_id = None
             best_ratio = -1.0
@@ -272,9 +275,9 @@ def chain_aware_knapsack(
                 c = costs[mid]
                 if c > rem:
                     continue
-                gain = submodular_marginal_gain(
-                    mid, utilities[mid], g_set, vfn, theta_dup=theta_dup, eta_red=eta_red
-                )
+                u_m = utilities[mid]
+                md = max_dup_map[mid]
+                gain = u_m if (md <= 0.0 or eta_red <= 0.0) else u_m * max(0.0, 1.0 - eta_red * md)
                 ratio = gain / c
                 if ratio > best_ratio or (ratio == best_ratio and gain > best_gain):
                     best_ratio = ratio
@@ -286,6 +289,12 @@ def chain_aware_knapsack(
             pool.remove(best_id)
             rem -= costs[best_id]
             g_val += best_gain
+            if eta_red > 0.0 and pool:
+                v_added = vfn(best_id)
+                for mid in pool:
+                    sim = cosine_unit(vfn(mid), v_added)
+                    if sim >= theta_dup and sim > max_dup_map[mid]:
+                        max_dup_map[mid] = sim
 
     # 3. Connected seed chain (P_chain) anchored at highest-utility feasible seed
     feasible_set = set(feasible)

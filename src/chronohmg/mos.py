@@ -4,10 +4,14 @@ from __future__ import annotations
 
 from collections import deque
 from datetime import datetime, timezone
+import html
+import logging
 from pathlib import Path
 import threading
 import time
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 from .config import ChronoConfig
 from .conflicts import classify_conflict, scopes_compatible
@@ -140,7 +144,14 @@ class MemoryOS:
         }
         self._rebuild_hot_cache()
 
+    def __repr__(self) -> str:
+        return (
+            f"MemoryOS(db_path={self.store.db_path!r}, budget={self.cfg.token_budget}, "
+            f"embedder={self.embedder.model_id!r})"
+        )
+
     def close(self) -> None:
+        """Close the underlying SQLite store and checkpoint WAL if on disk."""
         self.store.close()
 
     def __enter__(self) -> "MemoryOS":
@@ -740,6 +751,7 @@ class MemoryOS:
     # ------------------------------------------------------------------
 
     def record_concept_transition(self, src_hub: str, dst_hub: str, *, weight: float = 1.0, tau_now: float | None = None) -> dict[str, float]:
+        """Update the online Markov transition probability row ``P_trans(dst_hub | src_hub)``."""
         t = self.store.get_clock() if tau_now is None else tau_now
         row = self.store.get_transition_row(src_hub)
         updated = update_markov_row(row, dst_hub, self.cfg.pref_alpha, weight=weight)
@@ -878,22 +890,38 @@ class MemoryOS:
         adj_for_chain: dict[str, list[tuple[str, float]]] = {}
         used_edge_lookup: list[Edge] = []
 
+        hub_cache: dict[str, MemoryNode | None] = {}
         for _hop in range(1, self.cfg.max_hops + 1):
+            active_frontier = [u for u in frontier if rel_eff.get(u, 0.0) > 0.0]
+            if not active_frontier:
+                break
+            inc_map = self.store.incident_edges_batch(active_frontier, edge_types=traverse_types)
+            # Batch-fetch any non-eligible neighbors (potential L=1 hubs) once per hop
+            unknown_nbrs = {
+                (e.dst if e.src == u else e.src)
+                for u in active_frontier
+                for e in inc_map.get(u, ())
+                if (e.dst if e.src == u else e.src) not in eligible_ids
+                and (e.dst if e.src == u else e.src) != u
+                and (e.dst if e.src == u else e.src) not in hub_cache
+            }
+            if unknown_nbrs:
+                fetched_hubs = self.store.get_nodes_batch(unknown_nbrs)
+                for nid in unknown_nbrs:
+                    hub_cache[nid] = fetched_hubs.get(nid)
+
             next_frontier: list[str] = []
-            for u in frontier:
-                u_rel = rel_eff.get(u, 0.0)
-                if u_rel <= 0.0:
-                    continue
-                inc = self.store.incident_edges(u, edge_types=traverse_types)
+            for u in active_frontier:
+                u_rel = rel_eff[u]
                 # Lazily evaluate edge decay in O(1) without rewriting idle edges
                 scored_edges: list[tuple[float, str, Edge]] = []
-                for e in inc:
+                for e in inc_map.get(u, ()):
                     v = e.dst if e.src == u else e.src
                     if v == u:
                         continue
                     # Allow walking through L=1 hubs to reach L=0 siblings, or direct L=0 -> L=0
                     if v not in eligible_ids:
-                        v_node = self.store.get_node(v)
+                        v_node = hub_cache.get(v)
                         if v_node is None or v_node.layer != 1:
                             continue
                         if not scopes_compatible(v_node.scope, norm_scope, strict=self.cfg.strict_scope):
@@ -919,12 +947,14 @@ class MemoryOS:
             if not frontier:
                 break
 
-        # Score strictly active K_sigma_q L=0 candidates (Theorem 10.5!)
+        # Batch-load all visited eligible L=0 candidates once (eliminates N+1 SQLite reads)
+        cand_ids = sorted(visited & eligible_ids)
+        fetched_cands = self.store.get_nodes_batch(cand_ids)
         cand_nodes: dict[str, MemoryNode] = {}
         utilities: dict[str, float] = {}
         costs: dict[str, int] = {}
-        for mid in sorted(visited & eligible_ids):
-            node = self.store.get_node(mid)
+        for mid in cand_ids:
+            node = fetched_cands.get(mid)
             if node is None or not node.is_eligible_for_k(clock, self.cfg.theta_confidence):
                 continue
             if not scopes_compatible(node.scope, norm_scope, strict=self.cfg.strict_scope):
@@ -953,19 +983,8 @@ class MemoryOS:
             eta_red=self.cfg.red_eta,
         )
 
-        # Strict edge-case guard: trim if actual token count ever exceeds cap
         chosen_set = set(chosen_ids)
-        lines: list[str] = []
-        final_ids: list[str] = []
-        for mid in chosen_ids:
-            node = cand_nodes[mid]
-            rep_note = None
-            if node.replaces_prev_id:
-                old = self.store.get_node(node.replaces_prev_id)
-                if old:
-                    rep_note = old.pi[:40]
-            lines.append(format_memory_line(node.category, node.confidence, node.scope, node.pi, rep_note))
-            final_ids.append(mid)
+        final_ids = list(chosen_ids)
 
         # Collect connecting edges between selected nodes
         selected_edges: list[tuple[str, str, str, float]] = []
@@ -1029,13 +1048,25 @@ class MemoryOS:
         fmt: str,
     ) -> tuple[str, int]:
         if fmt == "xml":
-            body = [f'  <fact id="{mid}" cat="{nodes[mid].category}" conf="{nodes[mid].confidence:.2f}" scope="{nodes[mid].scope}">{nodes[mid].pi}</fact>' for mid in ids]
+            esc_scope = html.escape(scope, quote=True)
+            body = [
+                f'  <fact id="{html.escape(mid, quote=True)}" '
+                f'cat="{html.escape(nodes[mid].category, quote=True)}" '
+                f'conf="{nodes[mid].confidence:.2f}" '
+                f'scope="{html.escape(nodes[mid].scope, quote=True)}">'
+                f'{html.escape(nodes[mid].pi, quote=False)}</fact>'
+                for mid in ids
+            ]
             for s, d, t, w in edges[:6]:
                 if s in ids and d in ids:
-                    body.append(f'  <edge src="{s}" dst="{d}" type="{t}" w="{w:.2f}"/>')
+                    body.append(
+                        f'  <edge src="{html.escape(s, quote=True)}" '
+                        f'dst="{html.escape(d, quote=True)}" '
+                        f'type="{html.escape(t, quote=True)}" w="{w:.2f}"/>'
+                    )
             draft = "\n".join(body)
             est = self.tokens.count(draft) + 12
-            text = f'<chronohmg_context scope="{scope}" used="{est}" budget="{budget}">\n{draft}\n</chronohmg_context>'
+            text = f'<chronohmg_context scope="{esc_scope}" used="{est}" budget="{budget}">\n{draft}\n</chronohmg_context>'
             return text, self.tokens.count(text)
 
         # Compact Markdown (default)
@@ -1226,6 +1257,7 @@ class MemoryOS:
     # ------------------------------------------------------------------
 
     def blame(self, mem_id: str) -> BlameInfo | None:
+        """Inspect provenance, Beta evidence deltas, ``Replaces`` chain, and scoped forks for ``mem_id``."""
         node = self.store.get_node(mem_id)
         if node is None:
             return None
@@ -1285,9 +1317,11 @@ class MemoryOS:
         return count
 
     def verify_archive(self) -> tuple[bool, int, str]:
+        """Verify SHA-256 hash-chain integrity across ``archive.jsonl``."""
         return self.store.verify_cold_archive()
 
     def stats(self) -> dict[str, Any]:
+        """Return memory tier counts, scope summaries, CNE bypass rate, and budget efficiency stats."""
         counts = self.store.counts_summary()
         with self._lock:
             rc = max(1.0, self._stats["recall_calls"])

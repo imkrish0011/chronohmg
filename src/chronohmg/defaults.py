@@ -46,9 +46,11 @@ class HashEmbedder:
         return list(l2_normalize(v))
 
     def embed_doc(self, text: str) -> list[float]:
+        """Hash ``text`` into an L2-normalized document vector of length ``self.dim``."""
         return self._embed(text)
 
     def embed_query(self, query: str) -> list[float]:
+        """Hash ``query`` into an L2-normalized query vector of length ``self.dim``."""
         return self._embed(query)
 
 
@@ -76,6 +78,7 @@ class RuleExtractor:
     """Zero-dependency rule-based extractor (Algorithm 1 default)."""
 
     def extract(self, text: str, scope: str) -> list[CandidateDraft]:
+        """Extract candidate factual propositions from ``text`` using deterministic regex rules."""
         s = text.strip()
         if not s or len(s) < 6 or _TRIVIAL_RE.match(s):
             return []
@@ -141,6 +144,7 @@ class RuleCNEGate:
     """3-tier discourse-scored Context Necessity Estimator g(q) in {0, 1} (Alg. 7)."""
 
     def needs_memory(self, query: str, known_terms: set[str]) -> tuple[bool, float]:
+        """Return ``(needs_memory, confidence)`` deciding whether retrieval can be skipped (0 tokens)."""
         q = query.strip()
         if not q or _TRIVIAL_RE.match(q):
             return False, 0.99
@@ -175,6 +179,7 @@ class RuleCNEGate:
 
 
 def cosine_lists(a: list[float], b: list[float]) -> float:
+    """Compute cosine similarity between two unnormalized float lists (``0.0`` on zero norm)."""
     dot = sum(x * y for x, y in zip(a, b))
     na = math.sqrt(sum(x * x for x in a))
     nb = math.sqrt(sum(y * y for y in b))

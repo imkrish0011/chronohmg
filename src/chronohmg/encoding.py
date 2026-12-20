@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import hashlib
 import math
+import operator
 import re
 import struct
 import unicodedata
+
+_SUMPROD = getattr(math, "sumprod", None)
 
 from .models import CORE_CATEGORIES
 
@@ -28,6 +31,7 @@ def normalize_proposition(text: str, max_chars: int = 512) -> str:
 
 
 def normalize_scope(scope: str | None) -> str:
+    """Normalize a namespace scope tag (defaults to ``'global'``, max 64 chars)."""
     if not scope or not scope.strip():
         return "global"
     s = scope.strip().lower().replace(" ", "-")
@@ -40,6 +44,7 @@ def normalize_scope(scope: str | None) -> str:
 
 
 def normalize_slot_key(raw_key: str | None) -> str | None:
+    """Normalize a dot-separated slot key (up to 4 segments, e.g. ``'db.primary'``)."""
     if not raw_key:
         return None
     cleaned = re.sub(r"[^a-z0-9._-]+", ".", raw_key.lower().strip()).strip(".")
@@ -52,6 +57,7 @@ def normalize_slot_key(raw_key: str | None) -> str | None:
 
 
 def normalize_category(raw_cat: str | None) -> str:
+    """Map a raw category label to one of the 9 core classes or ``custom:<slug>``."""
     if not raw_cat:
         return "Preference"
     s = raw_cat.strip()
@@ -66,6 +72,7 @@ def normalize_category(raw_cat: str | None) -> str:
 
 
 def normalize_concept_hub(raw_hub: str | None, category: str) -> str:
+    """Slugify a concept-hub label (falling back to ``<category>_general``)."""
     if not raw_hub:
         return category.lower().replace(":", "_") + "_general"
     slug = re.sub(r"[^a-z0-9_]+", "_", raw_hub.lower().strip()).strip("_")
@@ -73,21 +80,25 @@ def normalize_concept_hub(raw_hub: str | None, category: str) -> str:
 
 
 def make_memory_id(norm_pi: str, scope: str, tau_obs: float) -> str:
+    """Generate deterministic ``mem_<sha256[:12]>`` ID from proposition, scope, and clock."""
     payload = f"{norm_pi.lower()}|{scope.lower()}|{tau_obs:.4f}".encode("utf-8")
     return "mem_" + hashlib.sha256(payload).hexdigest()[:12]
 
 
 def make_hub_id(scope: str, concept_slug: str) -> str:
+    """Generate deterministic ``hub_<sha256[:10]>`` ID for an L=1 concept hub."""
     raw = f"hub|{scope.lower()}|{concept_slug.lower()}".encode("utf-8")
     return "hub_" + hashlib.sha256(raw).hexdigest()[:10]
 
 
 def make_category_id(category: str) -> str:
+    """Generate deterministic ``cat_<slug>`` ID for an L=2 category root."""
     slug = re.sub(r"[^a-z0-9_]+", "_", category.lower()).strip("_")
     return f"cat_{slug}"
 
 
 def l2_normalize(vec: list[float] | tuple[float, ...]) -> tuple[float, ...]:
+    """Scale ``vec`` to unit L2 norm (returning all zeros if norm <= 1e-12)."""
     norm = math.sqrt(sum(x * x for x in vec))
     if norm <= 1e-12:
         return tuple(0.0 for _ in vec)
@@ -122,7 +133,10 @@ def cosine_unit(a: tuple[float, ...] | list[float], b: tuple[float, ...] | list[
     """Dot product of pre-L2-normalized vectors clamped to [-1, 1]."""
     if len(a) != len(b) or not a:
         return 0.0
-    val = sum(x * y for x, y in zip(a, b))
+    if _SUMPROD is not None:
+        val = float(_SUMPROD(a, b))
+    else:
+        val = sum(map(operator.mul, a, b))
     if val > 1.0:
         return 1.0
     if val < -1.0:
@@ -131,6 +145,7 @@ def cosine_unit(a: tuple[float, ...] | list[float], b: tuple[float, ...] | list[
 
 
 def format_memory_line(category: str, confidence: float, scope: str, pi: str, replaced_note: str | None = None) -> str:
+    """Format one compact Markdown bullet line for prompt context injection."""
     base = f"- [{category} | C={confidence:.2f} | {scope}] {pi}"
     if replaced_note:
         return f"{base} (replaces: {replaced_note})"

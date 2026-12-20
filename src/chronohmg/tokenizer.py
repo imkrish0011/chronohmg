@@ -12,6 +12,7 @@ class HeuristicTokenCounter:
     """Zero-dependency conservative token counter (over-estimates ~5% to guard budget B)."""
 
     def count(self, text: str) -> int:
+        """Estimate token count conservatively from word/punctuation chunks."""
         if not text:
             return 0
         chunks = _CHUNK_RE.findall(text)
@@ -33,6 +34,7 @@ class TiktokenCounter:
         self._enc = tiktoken.get_encoding(encoding_name)
 
     def count(self, text: str) -> int:
+        """Return exact token count using the configured ``tiktoken`` encoding."""
         if not text:
             return 0
         return max(1, len(self._enc.encode(text)))

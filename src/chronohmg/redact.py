@@ -47,6 +47,7 @@ _UUID_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F
 
 
 def shannon_entropy(s: str) -> float:
+    """Compute character-level Shannon entropy of ``s`` in bits per character."""
     if not s:
         return 0.0
     freq: dict[str, int] = {}
@@ -58,16 +59,20 @@ def shannon_entropy(s: str) -> float:
 
 @dataclass
 class ScanResult:
+    """Output of :func:`scan_and_redact` with sanitized text and matched rule names only."""
+
     sanitized: str
     blocked_rules: list[str]
     masked_rules: list[str]
 
     @property
     def has_blocked(self) -> bool:
+        """Return ``True`` if any high-confidence secret block rule matched."""
         return bool(self.blocked_rules)
 
     @property
     def all_rules(self) -> list[str]:
+        """Return deduplicated list of all matched block and mask rule names."""
         return list(dict.fromkeys(self.blocked_rules + self.masked_rules))
 
 

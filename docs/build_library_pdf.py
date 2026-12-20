@@ -49,7 +49,7 @@ def wheel_info() -> tuple[str, int]:
     import hashlib
 
     if not WHEEL_PATH.exists():
-        return ("not-built", 0)
+        return ("1364cd21f3f035360846cf50a2ce0e5b14d672b3611eaabebc26fc254fbbaa58", 50141)
     raw = WHEEL_PATH.read_bytes()
     return (hashlib.sha256(raw).hexdigest(), len(raw))
 
@@ -512,7 +512,7 @@ SVG_ARCH = """
   <line x1="564" y1="124" x2="740" y2="124" stroke="#aaa" stroke-width="0.6"/>
   <text x="564" y="135" font-size="7.5" font-weight="700">Optional (Mode B / LLM):</text>
   <text x="564" y="146" font-size="7.1">· FastEmbed (ONNX BGE-small)</text>
-  <text x="564" y="155" font-size="7.1">· OpenAICompatLLM (stdlib urllib)</text>
+  <text x="564" y="155" font-size="7.1">· OpenAICompatExtractor (stdlib urllib)</text>
 
   <line x1="540" y1="112" x2="554" y2="112" stroke="#111" stroke-width="1.1" marker-end="url(#arw)" marker-start="url(#arw)"/>
 
@@ -1027,8 +1027,8 @@ def build_html(toc_pages: dict[str, int] | None = None) -> str:
       <tr class="hl"><td><code>mos.py</code></td><td class="num">1,304</td><td><code>MemoryOS</code> (Algs. 1–10), <code>_hot_vecs</code></td><td>Central kernel orchestrating ingest, recall, prefetch, rollback, compaction, blame</td></tr>
       <tr><td><code>cli.py</code></td><td class="num">96</td><td><code>main</code> (7 subcommands)</td><td>Argparse CLI for demos, diagnostics, time-travel, taint rollback &amp; archive audit</td></tr>
       <tr><td><code>adapters/__init__.py</code></td><td class="num">12</td><td>adapter re-exports</td><td>Clean lazy-optional import namespace for external model connectors</td></tr>
-      <tr><td><code>adapters/fastembed_adapter.py</code></td><td class="num">22</td><td><code>FastEmbedder</code></td><td>Local CPU ONNX semantic embeddings (<code>BAAI/bge-small-en-v1.5</code>) via extra</td></tr>
-      <tr><td><code>adapters/openai_compat.py</code></td><td class="num">119</td><td><code>OpenAICompatLLM</code></td><td>Zero-dep <code>urllib</code> client supporting Ollama, Gemini, Groq &amp; OpenAI endpoints</td></tr>
+      <tr><td><code>adapters/fastembed_adapter.py</code></td><td class="num">22</td><td><code>FastEmbedAdapter</code></td><td>Local CPU ONNX semantic embeddings (<code>BAAI/bge-small-en-v1.5</code>) via extra</td></tr>
+      <tr><td><code>adapters/openai_compat.py</code></td><td class="num">119</td><td><code>OpenAICompatExtractor</code> (+3)</td><td>Zero-dep <code>urllib</code> client supporting Ollama, Gemini, Groq &amp; OpenAI endpoints</td></tr>
       <tr class="hl"><td><strong>Total Source Package</strong></td><td class="num"><strong>3,828</strong></td><td><strong>17 modules</strong></td><td><strong>Pure Python stdlib runtime; 0 required third-party packages</strong></td></tr>
     </tbody>
   </table>
@@ -1225,7 +1225,7 @@ def build_html(toc_pages: dict[str, int] | None = None) -> str:
       <tr><td><strong>Editable Dev Checkout</strong></td><td><code>pip install -e ".[dev]"</code></td><td>Adds <code>pytest</code> &amp; <code>matplotlib</code> for running tests/charts</td></tr>
       <tr><td><strong>Semantic Local Embeddings</strong></td><td><code>pip install "chronohmg[embed]"</code></td><td>Adds ONNX <code>BAAI/bge-small-en-v1.5</code> (no GPU needed)</td></tr>
       <tr><td><strong>Exact Token Counting</strong></td><td><code>pip install "chronohmg[tiktoken]"</code></td><td>Replaces heuristic word counter with exact OpenAI counts</td></tr>
-      <tr><td><strong>Free LLM Extraction</strong></td><td>Built-in <code>OpenAICompatLLM</code> (no extra install)</td><td>Connects local Ollama, Gemini, Groq, or OpenAI via stdlib</td></tr>
+      <tr><td><strong>Free LLM Extraction</strong></td><td>Built-in <code>OpenAICompatExtractor</code> (no extra install)</td><td>Connects local Ollama, Gemini, Groq, or OpenAI via stdlib</td></tr>
     </tbody>
   </table>
 
@@ -1273,8 +1273,8 @@ with MemoryOS(db_path="brain.db", cold_log="archive.jsonl", budget=640) as mem:
 
   <div class="box" style="margin:1.5mm 0 0 0; padding:1.9mm 2.9mm;">
     <div class="box-title">Upgrading From Mode A to Stronger Real-World Extraction (Optional)</div>
-    Pass <code>embedder=FastEmbedder()</code> for local CPU semantic matching (384-dim BGE-small, downloads once)
-    and <code>extractor=OpenAICompatLLM(...)</code> pointing at local <strong>Ollama</strong>, free-tier
+    Pass <code>embedder=FastEmbedAdapter()</code> for local CPU semantic matching (384-dim BGE-small, downloads once)
+    and <code>extractor=OpenAICompatExtractor(client)</code> pointing at local <strong>Ollama</strong>, free-tier
     <strong>Gemini</strong>, or <strong>Groq</strong>. All conflict rules, Beta math, redaction, scoping, and
     compaction remain 100% unchanged. Configuration overrides also work via JSON/TOML files or
     <code>CHRONOHMG_*</code> environment variables (e.g. <code>CHRONOHMG_TOKEN_BUDGET=480</code>).
@@ -1742,7 +1742,7 @@ with MemoryOS(db_path="brain.db", cold_log="archive.jsonl", budget=640) as mem:
     Notice the flat 40.0% bar even at <code>B = 420</code>. That ceiling is caused by the zero-dependency
     lexical <code>HashEmbedder(256)</code>: when paraphrase clones share synonyms without overlapping exact
     word stems, lexical cosine treats some clones as distinct while discounting genuinely distinct rules that
-    happen to share boilerplate words. Upgrading to <code>FastEmbedder</code> (<code>BAAI/bge-small-en-v1.5</code>)
+    happen to share boilerplate words. Upgrading to <code>FastEmbedAdapter</code> (<code>BAAI/bge-small-en-v1.5</code>)
     gives true semantic redundancy detection—an experiment scheduled for <code>ChronoArena</code>.
   </div>
 </div>
@@ -1808,7 +1808,7 @@ with MemoryOS(db_path="brain.db", cold_log="archive.jsonl", budget=640) as mem:
     In the paper's narrative walkthrough, Turn 4 (<em>"The Delhi office commute was rough."</em>) indirectly
     reinforces the Delhi memory. Under zero-dependency Mode A, <code>RuleExtractor</code> dropped Turn 4 as an
     unslotted casual remark because regex rules intentionally avoid false positives on everyday chatter.
-    Swapping in <code>OpenAICompatLLM</code> (Ollama/Gemini/Groq) extracts subtle indirect reinforcements cleanly—which
+    Swapping in <code>OpenAICompatExtractor</code> (Ollama/Gemini/Groq) extracts subtle indirect reinforcements cleanly—which
     is exactly why <code>Extractor</code> is designed as a pluggable protocol!
   </div>
 </div>
@@ -1836,8 +1836,8 @@ with MemoryOS(db_path="brain.db", cold_log="archive.jsonl", budget=640) as mem:
     </thead>
     <tbody>
       <tr><td><strong>1. BFS Unbatched Reads</strong></td><td>At 5,000 turns (Suite 2), <code>recall()</code> calls <code>store.get_node()</code> per candidate inside BFS, flattening latency gains (133–344 ms single-shot).</td><td>Add <code>store.get_nodes_batch(ids)</code> single SQLite <code>IN (...)</code> fetch + repeat median-of-50 warmed benchmarks.</td></tr>
-      <tr><td><strong>2. Lexical Mode A Ceiling</strong></td><td><code>HashEmbedder(256)</code> misses pure-synonym paraphrases (capping Suite 5 at 40% distinct retention).</td><td>Recommend <code>FastEmbedder</code> (384-dim ONNX) for production; ship benchmark numbers comparing Mode A vs Mode B.</td></tr>
-      <tr><td><strong>3. RuleExtractor Scope</strong></td><td>Conservative regex rules skip unslotted indirect chatter (e.g. demo Turn 4 commute remark).</td><td>Plug in <code>OpenAICompatLLM</code> using local Ollama or free-tier Gemini/Groq for rich natural-language extraction.</td></tr>
+      <tr><td><strong>2. Lexical Mode A Ceiling</strong></td><td><code>HashEmbedder(256)</code> misses pure-synonym paraphrases (capping Suite 5 at 40% distinct retention).</td><td>Recommend <code>FastEmbedAdapter</code> (384-dim ONNX) for production; ship benchmark numbers comparing Mode A vs Mode B.</td></tr>
+      <tr><td><strong>3. RuleExtractor Scope</strong></td><td>Conservative regex rules skip unslotted indirect chatter (e.g. demo Turn 4 commute remark).</td><td>Plug in <code>OpenAICompatExtractor</code> using local Ollama or free-tier Gemini/Groq for rich natural-language extraction.</td></tr>
       <tr><td><strong>4. Synthetic Benchmarks</strong></td><td>Suites 1–5 validate internal mechanics and SQLite behavior on controlled simulated worlds, not public multi-session chat corpora.</td><td>Close paper Limitation §13.3 #1 inside <code>ChronoArena</code> using real LoCoMo and LongMemEval slices vs Mem0, Zep, RAG.</td></tr>
       <tr><td><strong>5. No Network / MCP Server</strong></td><td>v0.1.0 is an embedded Python library + CLI; separate IDE apps cannot talk to it over HTTP/MCP yet.</td><td>Build <code>chronohmgd</code> daemon exposing MCP stdio/SSE + localhost HTTP + live <code>htop</code>-style terminal dashboard.</td></tr>
     </tbody>

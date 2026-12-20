@@ -4,18 +4,30 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "chronohmg"
-version = "0.1.0"
-description = "Formal Memory Operating System (MOS) with 3-tier Hierarchical Memory Graph (HMG) for adaptive long-term AI memory."
+version = "0.2.0"
+description = "Zero-dependency Memory Operating System (MOS) with 3-tier Hierarchical Memory Graph (HMG) for adaptive long-term AI memory."
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }
 authors = [{ name = "Krish Sharma" }]
-keywords = ["ai-memory", "llm", "rag", "knowledge-graph", "agent-memory", "mcp", "knapsack"]
+maintainers = [{ name = "Krish Sharma" }]
+keywords = [
+  "ai-memory",
+  "llm",
+  "rag",
+  "knowledge-graph",
+  "agent-memory",
+  "mcp",
+  "knapsack",
+  "sqlite",
+  "beta-confidence",
+]
 classifiers = [
   "Development Status :: 4 - Beta",
   "Intended Audience :: Developers",
   "Intended Audience :: Science/Research",
   "License :: OSI Approved :: MIT License",
+  "Operating System :: OS Independent",
   "Programming Language :: Python :: 3",
   "Programming Language :: Python :: 3.10",
   "Programming Language :: Python :: 3.11",
@@ -23,13 +35,22 @@ classifiers = [
   "Programming Language :: Python :: 3.13",
   "Programming Language :: Python :: 3.14",
   "Topic :: Scientific/Engineering :: Artificial Intelligence",
+  "Topic :: Software Development :: Libraries :: Python Modules",
+  "Typing :: Typed",
 ]
-dependencies = []  # Pure Python stdlib core!
+dependencies = []  # Pure Python 3.10+ stdlib core!
+
+[project.urls]
+Homepage = "https://github.com/imkrish0011/chronohmg"
+Repository = "https://github.com/imkrish0011/chronohmg"
+Documentation = "https://github.com/imkrish0011/chronohmg/tree/main/docs"
+Issues = "https://github.com/imkrish0011/chronohmg/issues"
+Changelog = "https://github.com/imkrish0011/chronohmg/blob/main/CHANGELOG.md"
 
 [project.optional-dependencies]
 embed = ["fastembed>=0.4", "numpy>=1.26"]
 tiktoken = ["tiktoken>=0.7"]
-dev = ["pytest>=8.0", "matplotlib>=3.8"]
+dev = ["pytest>=8.0", "matplotlib>=3.8", "ruff>=0.6", "mypy>=1.11", "build>=1.2"]
 
 [project.scripts]
 chronohmg = "chronohmg.cli:main"
@@ -37,6 +58,23 @@ chronohmg = "chronohmg.cli:main"
 [tool.setuptools.packages.find]
 where = ["src"]
 
+[tool.setuptools.package-data]
+chronohmg = ["py.typed"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
+
+[tool.ruff]
+line-length = 120
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.mypy]
+python_version = "3.10"
+warn_return_any = true
+warn_unused_configs = true
+disallow_untyped_defs = true
+ignore_missing_imports = true

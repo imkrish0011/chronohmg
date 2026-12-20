@@ -1,13 +1,24 @@
-"""ChronoHMG — Formal Memory Operating System for adaptive long-term AI memory."""
+"""ChronoHMG — Zero-dependency Memory Operating System for adaptive long-term AI memory.
+
+Primary entrypoint: :class:`MemoryOS`. Configure hyperparameters with
+:class:`ChronoConfig` and swap embedders, extractors, gates, tokenizers, or
+conflict judges via the structural interfaces in ``chronohmg.protocols``.
+"""
+
+from __future__ import annotations
+
+import logging
 
 from .config import ChronoConfig
 from .models import (
     BlameInfo,
     CandidateDraft,
+    ChronoHMGError,
     CompactReport,
     ConflictOutcome,
     Edge,
     EdgeType,
+    EmbedderMismatchError,
     EvidenceRecord,
     IngestAction,
     IngestResult,
@@ -17,12 +28,14 @@ from .models import (
     RollbackReport,
     SecretDetectedError,
     SourceTier,
-    EmbedderMismatchError,
 )
 from .mos import MemoryOS
 from .protocols import CNEGate, ConflictJudge, Embedder, Extractor, TokenCounter
 
-__version__ = "0.1.0"
+# Standard Python library convention: never emit unconfigured logs.
+logging.getLogger("chronohmg").addHandler(logging.NullHandler())
+
+__version__ = "0.2.0"
 
 __all__ = [
     "__version__",
@@ -42,6 +55,7 @@ __all__ = [
     "RollbackReport",
     "CompactReport",
     "BlameInfo",
+    "ChronoHMGError",
     "SecretDetectedError",
     "EmbedderMismatchError",
     "Embedder",

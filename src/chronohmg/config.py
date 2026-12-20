@@ -72,6 +72,7 @@ class ChronoConfig:
     rate_limit_writes_per_min: int = 0  # 0 = disabled (library default); daemon sets e.g. 60
 
     def validate(self) -> None:
+        """Validate all hyperparameter ranges and raise ``ValueError`` on invalid settings."""
         if not (0.0 < self.theta_importance < 1.0):
             raise ValueError("theta_importance must be in (0, 1)")
         if not (0.0 < self.theta_confidence < 1.0):
@@ -105,6 +106,7 @@ class ChronoConfig:
 
     @classmethod
     def from_file(cls, path: str | Path) -> "ChronoConfig":
+        """Load and validate configuration from a JSON or TOML file (defaults if missing)."""
         p = Path(path)
         if not p.exists():
             return cls()
@@ -133,6 +135,7 @@ class ChronoConfig:
         return cfg
 
     def with_env_overrides(self, prefix: str = "CHRONOHMG_") -> "ChronoConfig":
+        """Return a validated copy with matching ``{prefix}{FIELD}`` environment overrides applied."""
         data = {f.name: getattr(self, f.name) for f in fields(self)}
         for f in fields(self):
             env_key = prefix + f.name.upper()

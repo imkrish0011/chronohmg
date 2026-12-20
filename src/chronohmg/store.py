@@ -10,7 +10,7 @@ import os
 from pathlib import Path
 import sqlite3
 import threading
-from typing import Any, Iterator
+from typing import Any, Iterable, Iterator
 
 from .encoding import pack_vector, unpack_vector
 from .models import Edge, EdgeType, EmbedderMismatchError, EvidenceRecord, LifecycleState, MemoryNode, SourceTier
@@ -163,8 +163,8 @@ class HMGStore:
         cold_log: str | Path | None = None,
         *,
         vector_pack: str = "float32",
-        embed_model_id: str = "hash:sha256-123gram:128",
-        embed_dim: int = 128,
+        embed_model_id: str = "hash:sha256-123gram:256",
+        embed_dim: int = 256,
         max_events_retained: int = 10_000,
     ) -> None:
         self.db_path = str(db_path)
@@ -214,7 +214,11 @@ class HMGStore:
                 f"'{embed_model_id}'. Run reindex() or switch back to matching embedder."
             )
 
+    def __repr__(self) -> str:
+        return f"HMGStore(db_path={self.db_path!r}, vector_pack={self.vector_pack!r})"
+
     def close(self) -> None:
+        """Checkpoint WAL (for on-disk DBs) and close the SQLite connection."""
         with self._lock:
             if not self.is_memory:
                 try:
@@ -225,6 +229,7 @@ class HMGStore:
 
     @contextmanager
     def transaction(self) -> Iterator[None]:
+        """Run nested or top-level statements inside one atomic SQLite transaction."""
         with self._lock:
             if self._in_txn:
                 yield
@@ -249,11 +254,13 @@ class HMGStore:
             self._maybe_commit()
 
     def get_meta(self, key: str) -> str | None:
+        """Fetch a string value from the ``meta`` key-value table, or ``None``."""
         with self._lock:
             row = self._conn.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
             return str(row["value"]) if row else None
 
     def set_meta(self, key: str, value: str) -> None:
+        """Insert or update a string key-value entry in the ``meta`` table."""
         with self._lock:
             self._conn.execute(
                 "INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
@@ -262,9 +269,11 @@ class HMGStore:
             self._maybe_commit()
 
     def get_clock(self) -> float:
+        """Return the current monotonic logical clock ``tau``."""
         return float(self.get_meta("logical_clock") or "0.0")
 
     def tick_clock(self, step: float = 1.0) -> float:
+        """Advance logical clock ``tau`` by ``step`` and return the new value."""
         with self._lock:
             cur = self.get_clock()
             nxt = cur + step
@@ -274,6 +283,7 @@ class HMGStore:
     # --- Node CRUD ---
 
     def upsert_node(self, node: MemoryNode) -> None:
+        """Insert a new node or update mutable lifecycle/evidence fields on conflict."""
         blob = pack_vector(node.embedding, self.vector_pack)
         with self._lock:
             self._conn.execute(
@@ -334,11 +344,31 @@ class HMGStore:
             self._maybe_commit()
 
     def get_node(self, mem_id: str) -> MemoryNode | None:
+        """Fetch a single :class:`MemoryNode` by ID, or ``None`` if absent."""
         with self._lock:
             row = self._conn.execute("SELECT * FROM memories WHERE id = ?", (mem_id,)).fetchone()
             return _row_to_node(row) if row else None
 
+    def get_nodes_batch(self, mem_ids: Iterable[str]) -> dict[str, MemoryNode]:
+        """Batch-fetch nodes in chunked ``IN (...)`` queries to avoid N+1 SQLite overhead."""
+        ids = list(dict.fromkeys(mem_ids))
+        if not ids:
+            return {}
+        out: dict[str, MemoryNode] = {}
+        chunk_size = 900
+        with self._lock:
+            for start in range(0, len(ids), chunk_size):
+                chunk = ids[start : start + chunk_size]
+                ph = ",".join("?" for _ in chunk)
+                rows = self._conn.execute(
+                    f"SELECT * FROM memories WHERE id IN ({ph})", tuple(chunk)
+                ).fetchall()
+                for r in rows:
+                    out[r["id"]] = _row_to_node(r)
+        return out
+
     def all_nodes(self, *, layer: int | None = None, state: LifecycleState | None = None) -> list[MemoryNode]:
+        """List stored nodes optionally filtered by graph ``layer`` and lifecycle ``state``."""
         clauses: list[str] = []
         params: list[Any] = []
         if layer is not None:
@@ -356,6 +386,7 @@ class HMGStore:
             return [_row_to_node(r) for r in rows]
 
     def active_l0_nodes(self, tau_now: float) -> list[MemoryNode]:
+        """Return all active L=0 leaf nodes whose validity interval covers ``tau_now``."""
         with self._lock:
             rows = self._conn.execute(
                 """
@@ -370,6 +401,7 @@ class HMGStore:
             return [_row_to_node(r) for r in rows]
 
     def candidate_matches_for_slot(self, slot_key: str) -> list[MemoryNode]:
+        """Return non-archived L=0 nodes sharing ``slot_key`` ordered newest first."""
         with self._lock:
             rows = self._conn.execute(
                 "SELECT * FROM memories WHERE slot_key = ? AND layer = 0 AND state != 'archived' ORDER BY tau_obs DESC",
@@ -378,6 +410,7 @@ class HMGStore:
             return [_row_to_node(r) for r in rows]
 
     def nodes_by_turn(self, turn_id: str) -> list[MemoryNode]:
+        """Return all L=0 nodes created by ``turn_id`` (seed set for taint rollback)."""
         with self._lock:
             rows = self._conn.execute(
                 "SELECT * FROM memories WHERE t_create = ? AND layer = 0", (turn_id,)
@@ -385,17 +418,24 @@ class HMGStore:
             return [_row_to_node(r) for r in rows]
 
     def delete_nodes_cascade(self, mem_ids: set[str]) -> int:
+        """Delete nodes by ID (foreign-key cascade removes incident edges). Returns count."""
         if not mem_ids:
             return 0
+        ids = list(mem_ids)
+        deleted = 0
         with self._lock:
-            placeholders = ",".join("?" for _ in mem_ids)
-            cur = self._conn.execute(
-                f"DELETE FROM memories WHERE id IN ({placeholders})", tuple(mem_ids)
-            )
+            for start in range(0, len(ids), 900):
+                chunk = ids[start : start + 900]
+                placeholders = ",".join("?" for _ in chunk)
+                cur = self._conn.execute(
+                    f"DELETE FROM memories WHERE id IN ({placeholders})", tuple(chunk)
+                )
+                deleted += cur.rowcount
             self._maybe_commit()
-            return cur.rowcount
+            return deleted
 
     def increment_archived_children(self, hub_id: str, count: int = 1) -> None:
+        """Increment the cold-archive tombstone counter on an L=1/L=2 parent hub."""
         with self._lock:
             self._conn.execute(
                 "UPDATE memories SET archived_children = archived_children + ? WHERE id = ?",
@@ -404,12 +444,14 @@ class HMGStore:
             self._maybe_commit()
 
     def update_embedding(self, mem_id: str, vec: list[float] | tuple[float, ...]) -> None:
+        """Replace a node's packed vector BLOB (used by ``MemoryOS.reindex``)."""
         blob = pack_vector(vec, self.vector_pack)
         with self._lock:
             self._conn.execute("UPDATE memories SET embedding = ? WHERE id = ?", (blob, mem_id))
             self._maybe_commit()
 
     def list_scopes(self) -> dict[str, dict[str, int]]:
+        """Summarize L=0 node counts grouped by scope and lifecycle state."""
         out: dict[str, dict[str, int]] = {}
         with self._lock:
             rows = self._conn.execute(
@@ -424,6 +466,7 @@ class HMGStore:
     # --- Edges ---
 
     def upsert_edge(self, edge: Edge) -> None:
+        """Insert or update a directed typed edge with weight clamped to ``[0, 1]``."""
         with self._lock:
             self._conn.execute(
                 """
@@ -446,6 +489,7 @@ class HMGStore:
             self._maybe_commit()
 
     def get_edge(self, src: str, dst: str, edge_type: EdgeType) -> Edge | None:
+        """Fetch a specific directed edge triple, or ``None`` if absent."""
         with self._lock:
             row = self._conn.execute(
                 "SELECT * FROM edges WHERE src = ? AND dst = ? AND edge_type = ?",
@@ -454,6 +498,7 @@ class HMGStore:
             return _row_to_edge(row) if row else None
 
     def incident_edges(self, node_id: str, *, edge_types: set[str] | None = None) -> list[Edge]:
+        """Return all incoming and outgoing edges touching ``node_id``."""
         with self._lock:
             if edge_types:
                 ph = ",".join("?" for _ in edge_types)
@@ -467,7 +512,45 @@ class HMGStore:
                 ).fetchall()
             return [_row_to_edge(r) for r in rows]
 
+    def incident_edges_batch(
+        self,
+        node_ids: Iterable[str],
+        *,
+        edge_types: set[str] | None = None,
+    ) -> dict[str, list[Edge]]:
+        """Batch-fetch incident edges for many frontier nodes in minimal SQLite queries."""
+        ids = list(dict.fromkeys(node_ids))
+        out: dict[str, list[Edge]] = {nid: [] for nid in ids}
+        if not ids:
+            return out
+        id_set = set(ids)
+        type_list = sorted(edge_types) if edge_types else None
+        chunk_size = 400  # 400 * 2 + edge_types stays safely under SQLite's 999 bind limit
+        with self._lock:
+            for start in range(0, len(ids), chunk_size):
+                chunk = ids[start : start + chunk_size]
+                ph = ",".join("?" for _ in chunk)
+                if type_list:
+                    tph = ",".join("?" for _ in type_list)
+                    rows = self._conn.execute(
+                        f"SELECT * FROM edges WHERE (src IN ({ph}) OR dst IN ({ph})) AND edge_type IN ({tph})",
+                        (*chunk, *chunk, *type_list),
+                    ).fetchall()
+                else:
+                    rows = self._conn.execute(
+                        f"SELECT * FROM edges WHERE src IN ({ph}) OR dst IN ({ph})",
+                        (*chunk, *chunk),
+                    ).fetchall()
+                for r in rows:
+                    edge = _row_to_edge(r)
+                    if edge.src in id_set:
+                        out[edge.src].append(edge)
+                    if edge.dst in id_set and edge.dst != edge.src:
+                        out[edge.dst].append(edge)
+        return out
+
     def outgoing_edges(self, src: str, edge_type: EdgeType | None = None) -> list[Edge]:
+        """Return outgoing edges from ``src``, optionally filtered by ``edge_type``."""
         with self._lock:
             if edge_type is not None:
                 rows = self._conn.execute(
@@ -478,6 +561,7 @@ class HMGStore:
             return [_row_to_edge(r) for r in rows]
 
     def incoming_edges(self, dst: str, edge_type: EdgeType | None = None) -> list[Edge]:
+        """Return incoming edges pointing to ``dst``, optionally filtered by ``edge_type``."""
         with self._lock:
             if edge_type is not None:
                 rows = self._conn.execute(
@@ -488,11 +572,13 @@ class HMGStore:
             return [_row_to_edge(r) for r in rows]
 
     def all_edges(self) -> list[Edge]:
+        """Return every edge currently stored in the hot graph."""
         with self._lock:
             rows = self._conn.execute("SELECT * FROM edges").fetchall()
             return [_row_to_edge(r) for r in rows]
 
     def node_degree(self, node_id: str) -> int:
+        """Return total undirected degree (incoming + outgoing edge count) of ``node_id``."""
         with self._lock:
             row = self._conn.execute(
                 "SELECT COUNT(*) AS cnt FROM edges WHERE src = ? OR dst = ?", (node_id, node_id)
@@ -500,6 +586,7 @@ class HMGStore:
             return int(row["cnt"]) if row else 0
 
     def max_degree(self) -> int:
+        """Return maximum node degree across the graph (``0`` if empty)."""
         with self._lock:
             row = self._conn.execute(
                 """
@@ -547,6 +634,7 @@ class HMGStore:
         prev_state: str,
         created_tau: float,
     ) -> None:
+        """Append one reversible Beta/state delta row to ``evidence_log``."""
         with self._lock:
             self._conn.execute(
                 """
@@ -559,6 +647,7 @@ class HMGStore:
             self._maybe_commit()
 
     def evidence_log_for_mem(self, mem_id: str) -> list[dict[str, Any]]:
+        """Return chronological evidence delta records for ``mem_id``."""
         with self._lock:
             rows = self._conn.execute(
                 "SELECT * FROM evidence_log WHERE mem_id = ? ORDER BY log_id ASC", (mem_id,)
@@ -566,6 +655,7 @@ class HMGStore:
             return [dict(r) for r in rows]
 
     def pop_evidence_for_turns(self, turn_ids: set[str]) -> list[EvidenceRecord]:
+        """Atomically fetch (newest-first) and delete evidence deltas matching ``turn_ids``."""
         if not turn_ids:
             return []
         with self._lock:
@@ -595,6 +685,7 @@ class HMGStore:
     # --- Markov Concept Transitions ---
 
     def get_transition_row(self, src_hub: str) -> dict[str, float]:
+        """Return the outgoing Markov transition probabilities from ``src_hub``."""
         with self._lock:
             rows = self._conn.execute(
                 "SELECT dst_hub, prob FROM concept_transitions WHERE src_hub = ?", (src_hub,)
@@ -602,6 +693,7 @@ class HMGStore:
             return {r["dst_hub"]: float(r["prob"]) for r in rows}
 
     def set_transition_row(self, src_hub: str, probs: dict[str, float], tau_now: float) -> None:
+        """Replace the Markov transition row for ``src_hub`` with normalized probabilities."""
         with self._lock:
             self._conn.execute("DELETE FROM concept_transitions WHERE src_hub = ?", (src_hub,))
             for dst_hub, prob in probs.items():
@@ -614,6 +706,7 @@ class HMGStore:
     # --- Events ---
 
     def log_event(self, tau: float, kind: str, agent_id: str, scope: str, summary: str) -> None:
+        """Record a bounded audit event (capped at ``max_events_retained`` rows)."""
         clipped = summary.replace("\n", " ")[:96]
         with self._lock:
             self._conn.execute(
@@ -628,6 +721,7 @@ class HMGStore:
             self._maybe_commit()
 
     def recent_events(self, limit: int = 50) -> list[dict[str, Any]]:
+        """Return up to ``limit`` most recent audit events in chronological order."""
         with self._lock:
             rows = self._conn.execute(
                 "SELECT * FROM events ORDER BY ev_id DESC LIMIT ?", (limit,)
@@ -740,6 +834,7 @@ class HMGStore:
         return True, count, "ok"
 
     def counts_summary(self) -> dict[str, Any]:
+        """Return live storage counts across states, layers, edges, evidence log, and cold archive."""
         with self._lock:
             by_state = {"candidate": 0, "validated": 0, "active": 0, "stale": 0, "archived": 0}
             rows = self._conn.execute(

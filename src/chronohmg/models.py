@@ -115,6 +115,7 @@ class MemoryNode:
     embedding: tuple[float, ...] = ()
 
     def is_valid_at(self, tau_now: float) -> bool:
+        """Return ``True`` if ``tau_now`` falls inside ``[tau_start, tau_end]``."""
         if tau_now < self.tau_start:
             return False
         if self.tau_end is not None and tau_now > self.tau_end:
@@ -122,6 +123,7 @@ class MemoryNode:
         return True
 
     def is_eligible_for_k(self, tau_now: float, theta_c: float) -> bool:
+        """Return ``True`` if this node is active, valid at ``tau_now``, and ``C >= theta_c``."""
         return (
             self.state == LifecycleState.ACTIVE
             and self.confidence >= theta_c
@@ -129,6 +131,7 @@ class MemoryNode:
         )
 
     def to_public_dict(self, include_embedding: bool = False) -> dict[str, Any]:
+        """Serialize node fields into a JSON-safe dictionary (omitting vectors by default)."""
         d: dict[str, Any] = {
             "id": self.id,
             "pi": self.pi,
@@ -207,6 +210,8 @@ class CandidateDraft:
 
 @dataclass
 class IngestAction:
+    """Outcome record for a single extracted candidate processed during :meth:`MemoryOS.ingest`."""
+
     status: str  # dropped|staged|activated|corroborated|contradicted|replaced|forked|redacted
     mem_id: str | None
     pi: str
@@ -219,6 +224,8 @@ class IngestAction:
 
 @dataclass
 class IngestResult:
+    """Summary returned by :meth:`MemoryOS.ingest` for one conversation turn."""
+
     turn_id: str
     tau: float
     actions: list[IngestAction] = field(default_factory=list)
@@ -227,6 +234,8 @@ class IngestResult:
 
 @dataclass
 class RecallResult:
+    """Budgeted context payload and retrieval telemetry returned by :meth:`MemoryOS.recall`."""
+
     query: str
     scope: str
     context: str
@@ -244,6 +253,8 @@ class RecallResult:
 
 @dataclass
 class RollbackReport:
+    """Report of purged vertices, restored predecessors, and reversed deltas from rollback."""
+
     turn_id: str
     purged: list[str] = field(default_factory=list)
     restored: list[str] = field(default_factory=list)
@@ -255,6 +266,8 @@ class RollbackReport:
 
 @dataclass
 class CompactReport:
+    """Summary counts and bytes appended returned by :meth:`MemoryOS.compact`."""
+
     evicted: int = 0
     remaining_hot: int = 0
     cold_total: int = 0
@@ -263,6 +276,8 @@ class CompactReport:
 
 @dataclass
 class BlameInfo:
+    """Full forensic provenance report returned by :meth:`MemoryOS.blame`."""
+
     node: dict[str, Any]
     evidence_log: list[dict[str, Any]]
     replaces_chain: list[dict[str, Any]]
