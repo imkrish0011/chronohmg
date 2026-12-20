@@ -4,6 +4,21 @@ All notable changes to **`chronohmg`** are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0] - 2026-12-20
+
+### Added
+- **Stage 2 — `chronohmgd` Local Memory Kernel Daemon** (`src/chronohmg/daemon/`, zero extra runtime deps):
+  - **HTTP JSON API** (`serve`): thread-safe `ThreadingHTTPServer` bound to `127.0.0.1:7437` exposing `/health`, `/v1/stats`, `/v1/scopes`, `/v1/events`, `/v1/ingest`, `/v1/recall`, `/v1/feedback`, `/v1/replace`, `/v1/rollback`, `/v1/blame/<id>`, `/v1/timetravel`, `/v1/compact`, and `/v1/verify-archive`.
+  - **Security defaults**: refuses non-loopback bind without `auth_token`, constant-time Bearer token checks (`hmac.compare_digest`), `1 MiB` request cap (`413`), per-agent rate limit (`60/min`, `429`), and secret-rule-only `400` errors.
+  - **MCP JSON-RPC 2.0 stdio server** (`mcp`): 7 tools (`memory_recall`, `memory_ingest`, `memory_feedback`, `memory_blame`, `memory_timetravel`, `memory_rollback`, `memory_stats`) + 2 resources (`chronohmg://stats`, `chronohmg://scopes`) supporting both live daemon HTTP proxy and embedded SQLite WAL fallback.
+  - **Live `htop`-style terminal dashboard** (`top`): pure ASCII/ANSI cross-platform monitor showing Hot RAM vs Cold Archive bars, CNE bypass rate, token-budget fill, prefetch hits, `ScopedFork` namespaces, and live kernel events (`--once` supported).
+  - **IDE config generator** (`init-config`): emits ready-to-paste MCP configs for Claude Desktop, Cursor, Google Antigravity, and OpenCode.
+  - **Automated Release workflow**: `.github/workflows/release.yml` publishes `.whl`, `.tar.gz`, and `SHA256SUMS.txt` on every `v*` Git tag.
+  - **Daemon docs & integration tests**: `docs/07_daemon_and_mcp.md` and `tests/test_daemon.py`.
+
+### Changed
+- Migrated `pyproject.toml` to PEP 639 (`license = "MIT"`, `license-files = ["LICENSE"]`), eliminating `setuptools` deprecation warnings, and added the `chronohmgd` console script entrypoint.
+
 ## [0.2.0] - 2026-12-20
 
 ### Added

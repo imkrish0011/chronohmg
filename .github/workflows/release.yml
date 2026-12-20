@@ -1,0 +1,40 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  publish-release:
+    name: Build & publish GitHub Release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build wheel & sdist
+        run: |
+          python -m pip install setuptools wheel build
+          python -m build
+          cd dist && sha256sum *.whl *.tar.gz > SHA256SUMS.txt
+
+      - name: Verify isolated wheel install
+        run: |
+          mkdir -p /tmp/iso_rel
+          python -m pip install --no-deps --target /tmp/iso_rel dist/*.whl
+          PYTHONPATH=/tmp/iso_rel python -m chronohmg --version
+          PYTHONPATH=/tmp/iso_rel python -m chronohmg demo
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" dist/*.whl dist/*.tar.gz dist/SHA256SUMS.txt \
+            --title "chronohmg ${GITHUB_REF_NAME}" \
+            --generate-notes

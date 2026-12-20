@@ -95,6 +95,7 @@ Additional stress suites (`v0.2.0`): **95.2%** hot-RAM reduction at 5,000 turns 
 | **[04. Usage & Recipes](docs/04_usage_and_recipes.md)** | End-to-end recipes: scopes, Ollama/Gemini/Groq, FastEmbed, rollback, CLI, FAQ |
 | **[05. Math & Algorithms](docs/05_math_and_algorithms.md)** | Paper equations (Eq. 21–41), Table 10, Theorem 10.10 → exact source functions |
 | **[06. Testing & Benchmarks](docs/06_testing_and_benchmarks.md)** | Test pyramid, 9 fuzz invariants, bugs caught & fixed, reproducing all 5 suites |
+| **[07. Daemon & MCP (`chronohmgd`)](docs/07_daemon_and_mcp.md)** | Shared local HTTP + MCP server across Claude/Cursor/Antigravity/OpenCode + `top` dashboard |
 | **[examples/](examples/)** | Runnable scripts for quickstart, multi-scope coding agents, rollback, and LLMs |
 | **[16-Page B&W Report (PDF)](docs/ChronoHMG_Library_Build_and_Test_Report_BW.pdf)** | Printable build & verification edition (v0.1.0 baseline report with grayscale charts) |
 

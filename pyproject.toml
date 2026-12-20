@@ -1,14 +1,15 @@
 [build-system]
-requires = ["setuptools>=68", "wheel"]
+requires = ["setuptools>=77", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "chronohmg"
-version = "0.2.0"
-description = "Zero-dependency Memory Operating System (MOS) with 3-tier Hierarchical Memory Graph (HMG) for adaptive long-term AI memory."
+version = "0.3.0"
+description = "Zero-dependency Memory Operating System (MOS) with 3-tier Hierarchical Memory Graph (HMG), MCP/HTTP daemon, and live terminal dashboard."
 readme = "README.md"
 requires-python = ">=3.10"
-license = { text = "MIT" }
+license = "MIT"
+license-files = ["LICENSE"]
 authors = [{ name = "Krish Sharma" }]
 maintainers = [{ name = "Krish Sharma" }]
 keywords = [
@@ -21,12 +22,12 @@ keywords = [
   "knapsack",
   "sqlite",
   "beta-confidence",
+  "daemon",
 ]
 classifiers = [
   "Development Status :: 4 - Beta",
   "Intended Audience :: Developers",
   "Intended Audience :: Science/Research",
-  "License :: OSI Approved :: MIT License",
   "Operating System :: OS Independent",
   "Programming Language :: Python :: 3",
   "Programming Language :: Python :: 3.10",
@@ -38,7 +39,7 @@ classifiers = [
   "Topic :: Software Development :: Libraries :: Python Modules",
   "Typing :: Typed",
 ]
-dependencies = []  # Pure Python 3.10+ stdlib core!
+dependencies = []  # Pure Python 3.10+ stdlib core & daemon!
 
 [project.urls]
 Homepage = "https://github.com/imkrish0011/chronohmg"
@@ -54,6 +55,7 @@ dev = ["pytest>=8.0", "matplotlib>=3.8", "ruff>=0.6", "mypy>=1.11", "build>=1.2"
 
 [project.scripts]
 chronohmg = "chronohmg.cli:main"
+chronohmgd = "chronohmg.daemon.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
