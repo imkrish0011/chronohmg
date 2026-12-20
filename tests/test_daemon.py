@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import http.client
 import io
 import json
+from pathlib import Path
 import threading
 import urllib.error
 import urllib.request
@@ -12,7 +14,7 @@ import pytest
 
 from chronohmg import MemoryOS
 from chronohmg.daemon import DaemonConfig, MCPServer, create_http_server, render_dashboard
-from chronohmg.daemon.cli import build_ide_configs
+from chronohmg.daemon.cli import build_ide_configs, main as daemon_main
 
 
 def _http_req(url: str, *, method: str = "GET", body: dict | None = None, token: str | None = None) -> tuple[int, dict]:
@@ -199,3 +201,144 @@ def test_mcp_stdio_embedded_protocol_and_ide_configs():
 
     cfgs = build_ide_configs("http://127.0.0.1:7437", db_path="C:/brain.db")
     assert set(cfgs.keys()) == {"claude_desktop", "cursor", "antigravity", "opencode"}
+
+
+def test_daemon_config_cold_log_isolation_and_deferred_validation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    # Whitespace-only token must not satisfy non-loopback check.
+    with pytest.raises(ValueError, match="non-loopback"):
+        DaemonConfig(host="0.0.0.0", port=7437, auth_token="   ").validate()
+
+    # Non-default DB derives a colocated archive instead of polluting ~/.chronohmg.
+    custom_db = tmp_path / "brain.db"
+    cfg = DaemonConfig(db_path=str(custom_db))
+    assert cfg.resolved_cold_log() == str(tmp_path / "archive.jsonl")
+    named_db = tmp_path / "project.db"
+    assert DaemonConfig(db_path=str(named_db)).resolved_cold_log() == str(tmp_path / "project.archive.jsonl")
+    assert DaemonConfig(db_path=":memory:").resolved_cold_log() is None
+
+    # Config file with host=0.0.0.0 plus CHRONOHMGD_AUTH_TOKEN env override must succeed.
+    cfg_file = tmp_path / "daemon.json"
+    cfg_file.write_text(json.dumps({"host": "0.0.0.0", "port": 0, "db_path": str(custom_db)}), encoding="utf-8")
+    monkeypatch.setenv("CHRONOHMGD_AUTH_TOKEN", "env-secret-tok")
+    assert daemon_main(["--config", str(cfg_file), "init-config"]) == 0
+
+
+def test_http_edge_cases_non_ascii_auth_keepalive_chunked_and_nan():
+    cfg = DaemonConfig(host="127.0.0.1", port=0, db_path=":memory:", auth_token="tok-edge", max_request_bytes=2048)
+    server, runtime = create_http_server(cfg)
+    t = threading.Thread(target=server.serve_forever, daemon=True)
+    t.start()
+    host, port = "127.0.0.1", cfg.port
+    try:
+        # Non-ASCII Bearer token must return 401 cleanly (no TypeError disconnect).
+        conn = http.client.HTTPConnection(host, port, timeout=5)
+        conn.request("GET", "/v1/stats", headers={"Authorization": "Bearer caf\u00e9"})
+        resp = conn.getresponse()
+        _ = resp.read()
+        conn.close()
+        assert resp.status == 401
+
+        # HTTP/1.1 keep-alive POST rejected with 401 must set Connection: close and not desync.
+        conn = http.client.HTTPConnection(host, port, timeout=5)
+        conn.request(
+            "POST",
+            "/v1/ingest",
+            body=json.dumps({"text": "unread body"}).encode("utf-8"),
+            headers={"Authorization": "Bearer wrong", "Content-Type": "application/json"},
+        )
+        r1 = conn.getresponse()
+        _ = r1.read()
+        assert r1.status == 401
+        assert r1.will_close
+        conn.request("GET", "/health")
+        r2 = conn.getresponse()
+        b2 = json.loads(r2.read().decode("utf-8"))
+        conn.close()
+        assert r2.status == 200 and b2["ok"] is True
+
+        # Transfer-Encoding: chunked must be rejected explicitly rather than parsed as {}.
+        conn = http.client.HTTPConnection(host, port, timeout=5)
+        payload = json.dumps({"text": "chunked"}).encode("utf-8")
+        conn.putrequest("POST", "/v1/ingest")
+        conn.putheader("Authorization", "Bearer tok-edge")
+        conn.putheader("Content-Type", "application/json")
+        conn.putheader("Transfer-Encoding", "chunked")
+        conn.endheaders()
+        conn.send(f"{len(payload):x}\r\n".encode("ascii") + payload + b"\r\n0\r\n\r\n")
+        rt = conn.getresponse()
+        bt = json.loads(rt.read().decode("utf-8"))
+        conn.close()
+        assert rt.status == 400 and "Transfer-Encoding" in bt["error"]
+
+        # NaN / Infinity must return 400 (never 500 or invalid JSON 200).
+        code, ing = _http_req(
+            f"{cfg.base_url}/v1/ingest",
+            method="POST",
+            body={"text": "Primary cache is Redis 7.", "turn_id": "t1"},
+            token="tok-edge",
+        )
+        assert code == 200
+        mid = ing["actions"][0]["mem_id"]
+
+        conn = http.client.HTTPConnection(host, port, timeout=5)
+        raw_nan = ('{"mem_id":"' + mid + '","direction":"+","weight":NaN}').encode("utf-8")
+        conn.request(
+            "POST",
+            "/v1/feedback",
+            body=raw_nan,
+            headers={"Authorization": "Bearer tok-edge", "Content-Type": "application/json"},
+        )
+        r_nan = conn.getresponse()
+        _ = r_nan.read()
+        conn.close()
+        assert r_nan.status == 400
+
+        code, tt_nan = _http_req(f"{cfg.base_url}/v1/timetravel?tau=nan", token="tok-edge")
+        assert code == 400 and "finite" in tt_nan["error"]
+
+        code, rec_bool = _http_req(
+            f"{cfg.base_url}/v1/recall",
+            method="POST",
+            body={"query": "cache?", "budget": True},
+            token="tok-edge",
+        )
+        assert code == 400
+    finally:
+        server.shutdown()
+        server.server_close()
+        runtime.close()
+
+
+def test_mcp_edge_cases_and_dashboard_sanitization():
+    with MemoryOS(db_path=":memory:") as mem:
+        mcp = MCPServer(mem=mem, default_scope="personal")
+        lines = [
+            json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "memory_timetravel", "arguments": {"tau": None}}}),
+            json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "memory_timetravel", "arguments": {"tau": float("inf")}}}),
+            json.dumps({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "memory_feedback", "arguments": {"mem_id": "x", "direction": "+", "weight": -1}}}),
+            json.dumps({"jsonrpc": "2.0", "id": 4, "method": "tools/list", "params": [1, 2, 3]}),
+            "123",
+        ]
+        out = io.StringIO()
+        mcp.serve_stdio(inp=io.StringIO("\n".join(lines) + "\n"), out=out)
+        resps = [json.loads(line) for line in out.getvalue().strip().splitlines()]
+        assert len(resps) == 5
+        assert resps[0]["result"]["isError"] is True
+        assert resps[1]["result"]["isError"] is True
+        assert resps[2]["result"]["isError"] is True
+        assert resps[3]["error"]["code"] == -32602
+        assert resps[4]["error"]["code"] == -32600
+
+    frame = render_dashboard(
+        {
+            "recent_events": [
+                {"tau": 1.0, "kind": "ACTIVATE", "scope": "repo:a", "summary": "hi \x1b[31mRED\x1b[0m\nBROKE"},
+            ]
+        },
+        source_label="test",
+    )
+    assert "\x1b[" not in frame
+    assert "hi RED BROKE" in frame
+    # Every row in the bordered frame must have the exact same width.
+    widths = {len(line) for line in frame.splitlines()}
+    assert len(widths) == 1

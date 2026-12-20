@@ -21,6 +21,9 @@ from chronohmg.redact import scan_and_redact
 def test_normalization_and_ids():
     a = normalize_proposition("  **Use   FastAPI**\r\nwith\u2019  `types`  ")
     assert a == "Use FastAPI with' types"
+    assert normalize_proposition("Log _structured_ JSON with request_id and user_id.") == (
+        "Log structured JSON with request_id and user_id."
+    )
     assert make_memory_id("Use FastAPI", "repo:Atlas", 1.0) == make_memory_id("use fastapi", "repo:atlas", 1.0)
     assert normalize_scope("Repo:Atlas") == "repo:atlas"
     assert normalize_scope("") == "global"

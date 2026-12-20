@@ -47,6 +47,11 @@ def test_check_02_beta_monotonicity_and_diminishing_sensitivity():
     # Contradiction divergence limit -> 0 (Axiom 5.7)
     _, _, lim_c = update_beta(5.0, 1.0, "-", 100000.0)
     assert lim_c < 1e-4
+    # Reject non-positive and non-finite weights (NaN / Inf)
+    import pytest
+    for bad_w in (0.0, -1.0, float("nan"), float("inf")):
+        with pytest.raises(ValueError):
+            update_beta(2.0, 1.0, "+", bad_w)
 
 
 def test_check_03_sigma_state_deadlock_free_and_terminal():

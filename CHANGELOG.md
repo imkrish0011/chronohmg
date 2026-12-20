@@ -4,6 +4,16 @@ All notable changes to **`chronohmg`** are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.1] - 2026-12-20
+
+### Fixed
+- **Gaslighting defense (`conflicts.py`, `mos.py`):** Enforced strict tier authority — `inferred` claims can no longer `TEMPORAL_SHIFT`-replace or auto-promote over `explicit`/`confirmed` standing rules, and repeated `untrusted`/`inferred` contradictions no longer erode authoritative Beta confidence (`ChronoArena` `gaslighting`: `0.0%` → **`100.0%`**!).
+- **Code identifier preservation (`encoding.py`):** `normalize_proposition()` now strips only boundary markdown underscores (`_italic_`) instead of erasing underscores inside `snake_case` identifiers (`request_id`, `finance_prod`).
+- **Non-finite Beta weight guard (`math_ops.py`):** `update_beta()` now rejects `NaN` and `Infinity` weights with `ValueError`.
+- **Stage 2 `chronohmgd` hardening (swarm audit):** Fixed cross-DB `~/.chronohmg/archive.jsonl` pollution, deferred config validation until after file→env→CLI merge, UTF-8 byte `hmac.compare_digest` for non-ASCII Bearer tokens, HTTP/1.1 keep-alive `Connection: close` + Windows `413` drain + `Transfer-Encoding` rejection, `NaN`/`Infinity`/bool guards, MCP `tau: null` & Windows UTF-8 stdio fixes, dashboard ANSI/cp1252 hardening, and graceful `SIGTERM`/`SIGBREAK` shutdown.
+- **Stage 3 `ChronoArena`:** Added `chronoarena/` (honest builtin + real LoCoMo/LongMemEval loaders, 6 automated red-team attacks, rival adapters with honest `SKIPPED` for uninstalled `mem0ai`/`graphiti-core`, scoreboard + forensics + B&W PNG report, `docs/08_chronoarena.md`).
+- **Bare `pytest` usability (`pyproject.toml`):** Added `pythonpath = ["src"]` so `python -m pytest` works immediately without setting `PYTHONPATH`.
+
 ## [0.3.0] - 2026-12-20
 
 ### Added

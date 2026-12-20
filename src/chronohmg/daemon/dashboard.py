@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sys
 import time
 from typing import Any
@@ -20,6 +21,27 @@ def _bar(ratio: float, width: int = 24) -> str:
     return "[" + ("#" * filled) + ("." * (width - filled)) + "]"
 
 
+_ANSI_RE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07]*(?:\x07|\x1b\\)")
+_CTRL_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]+")
+
+
+def _sanitize_text(text: str) -> str:
+    """Strip ANSI escape sequences and collapse control characters for safe box rendering."""
+    cleaned = _ANSI_RE.sub("", text)
+    return _CTRL_RE.sub(" ", cleaned)
+
+
+def _safe_stdout_write(text: str) -> None:
+    """Write text without crashing Windows cp1252 consoles on non-ASCII event summaries."""
+    enc = getattr(sys.stdout, "encoding", None) or "utf-8"
+    try:
+        sys.stdout.write(text)
+    except UnicodeEncodeError:
+        safe = text.encode(enc, errors="replace").decode(enc, errors="replace")
+        sys.stdout.write(safe)
+    sys.stdout.flush()
+
+
 def _clip(text: str, width: int) -> str:
     return text if len(text) <= width else text[: max(0, width - 3)] + "..."
 
@@ -33,7 +55,7 @@ def render_dashboard(stats: dict[str, Any], *, width: int = 78, source_label: st
 
     def row(text: str) -> str:
         """Format one fixed-width bordered dashboard line."""
-        return f"| {_clip(text, inner).ljust(inner)} |"
+        return f"| {_clip(_sanitize_text(text), inner).ljust(inner)} |"
 
     l0_states = stats.get("l0_by_state", {})
     hot_l0 = int(stats.get("hot_l0_total", 0))
@@ -134,6 +156,7 @@ def run_dashboard(
                     if mem is None:
                         mem = MemoryOS(db_path=db_path or ":memory:")
                     stats = mem.stats()
+                    stats["daemon"] = {"db_path": mem.store.db_path}
                     stats["recent_events"] = mem.store.recent_events(limit=12)
                     label = "offline-db"
             except (urllib.error.URLError, OSError, json.JSONDecodeError) as exc:
@@ -142,10 +165,9 @@ def run_dashboard(
 
             frame = render_dashboard(stats, source_label=label)
             if once:
-                print(frame)
+                _safe_stdout_write(frame + "\n")
                 return 0
-            sys.stdout.write("\x1b[2J\x1b[H" + frame + "\nPress Ctrl+C to exit.\n")
-            sys.stdout.flush()
+            _safe_stdout_write("\x1b[2J\x1b[H" + frame + "\nPress Ctrl+C to exit.\n")
             time.sleep(max(0.2, interval))
     except KeyboardInterrupt:
         return 0

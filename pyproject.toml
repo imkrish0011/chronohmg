@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "chronohmg"
-version = "0.3.0"
+version = "0.3.1"
 description = "Zero-dependency Memory Operating System (MOS) with 3-tier Hierarchical Memory Graph (HMG), MCP/HTTP daemon, and live terminal dashboard."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -50,6 +50,7 @@ Changelog = "https://github.com/imkrish0011/chronohmg/blob/main/CHANGELOG.md"
 
 [project.optional-dependencies]
 embed = ["fastembed>=0.4", "numpy>=1.26"]
+st = ["sentence-transformers>=3.0"]
 tiktoken = ["tiktoken>=0.7"]
 dev = ["pytest>=8.0", "matplotlib>=3.8", "ruff>=0.6", "mypy>=1.11", "build>=1.2"]
 
@@ -65,6 +66,7 @@ chronohmg = ["py.typed"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["src"]
 addopts = "-q"
 
 [tool.ruff]

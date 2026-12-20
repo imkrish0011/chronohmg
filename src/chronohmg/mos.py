@@ -503,7 +503,21 @@ class MemoryOS:
                 )
 
             if outcome == ConflictOutcome.CONTRADICTION:
-                # Contradict existing memory (unless untrusted vs explicit: small weight logged!)
+                # Gaslighting defense: untrusted/inferred rumors cannot erode explicit/confirmed
+                # standing rules — log the conflict cleanly without lowering authoritative Beta confidence.
+                if tier in (SourceTier.UNTRUSTED, SourceTier.INFERRED) and existing.source_tier in (
+                    SourceTier.EXPLICIT,
+                    SourceTier.CONFIRMED,
+                ):
+                    self.store.log_event(
+                        tau_now, "CONTRADICT", agent_id, scope,
+                        f"{existing.id} shielded vs {tier.value} C={existing.confidence:.2f}"
+                    )
+                    return IngestAction(
+                        "contradicted", existing.id, norm_pi, scope,
+                        f"{tier.value} claim blocked from eroding {existing.source_tier.value} rule",
+                        confidence=existing.confidence, importance=existing.importance,
+                    )
                 w = draft.extra_weight if draft.extra_weight is not None else (
                     0.5 if tier == SourceTier.UNTRUSTED else 1.0
                 )
@@ -519,7 +533,7 @@ class MemoryOS:
                     existing.id, turn_id, 0.0, w, 0, prev_upd, prev_state, tau_now
                 )
                 refreshed = self._refresh_node_state(existing, tau_now)
-                # If the incoming claim itself is uncorroborated/untrusted, stage it or link Contradicts
+                # If the incoming claim itself is uncorroborated/untrusted, stage/log only
                 if tier in (SourceTier.UNTRUSTED, SourceTier.INFERRED) and not draft.is_shift:
                     self.store.log_event(
                         tau_now, "CONTRADICT", agent_id, scope, f"{existing.id} C->{refreshed.confidence:.2f}"
@@ -555,8 +569,12 @@ class MemoryOS:
             if hint_node is not None and hint_node.state != LifecycleState.ARCHIVED:
                 replaces_target = hint_node
 
-        # A real Temporal Shift from non-untrusted tier activates the successor immediately
-        if replaces_target is not None and tier != SourceTier.UNTRUSTED and conf < self.cfg.theta_confidence:
+        # Only explicit/confirmed temporal shifts may auto-promote a successor node
+        if (
+            replaces_target is not None
+            and tier in (SourceTier.EXPLICIT, SourceTier.CONFIRMED)
+            and conf < self.cfg.theta_confidence
+        ):
             alpha0 = max(alpha0, 4.0)
             conf = beta_confidence(alpha0, beta0)
 
@@ -856,8 +874,8 @@ class MemoryOS:
         rel_eff: dict[str, float] = {}
         seed_ids: list[str] = []
         for sim, mid in seed_pairs:
-            rel_eff[mid] = max(sim, 1e-4) if sim > 0.0 else 0.0
-            if sim > 0.0:
+            if sim >= self.cfg.min_seed_sim:
+                rel_eff[mid] = max(sim, 1e-4)
                 seed_ids.append(mid)
 
         # Merge speculative prefetched active nodes (Thm. 10.12)
@@ -984,7 +1002,9 @@ class MemoryOS:
         )
 
         chosen_set = set(chosen_ids)
-        final_ids = list(chosen_ids)
+        # Order selected items by descending retrieval utility (most relevant first),
+        # never leaving the greedy knapsack's utility/token_cost ratio order as display rank.
+        final_ids = sorted(chosen_ids, key=lambda mid: (-utilities.get(mid, 0.0), mid))
 
         # Collect connecting edges between selected nodes
         selected_edges: list[tuple[str, str, str, float]] = []

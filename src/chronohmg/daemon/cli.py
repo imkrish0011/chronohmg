@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import signal
 import sys
+import threading
 import urllib.error
 import urllib.request
 
@@ -81,9 +83,10 @@ def main(argv: list[str] | None = None) -> int:
     p_i.add_argument("--db", default=None)
 
     args = parser.parse_args(argv)
-    cfg = DaemonConfig.from_file(args.config).with_env_overrides() if args.config else DaemonConfig().with_env_overrides()
-
     try:
+        base_cfg = DaemonConfig.from_file(args.config, validate=False) if args.config else DaemonConfig()
+        cfg = base_cfg.with_env_overrides(validate=False)
+
         if args.cmd == "serve":
             if args.host is not None:
                 cfg.host = args.host
@@ -96,13 +99,27 @@ def main(argv: list[str] | None = None) -> int:
             if args.budget is not None:
                 cfg.budget = args.budget
             if args.token is not None:
-                cfg.auth_token = args.token or None
+                cfg.auth_token = args.token.strip() or None
             if args.compact_interval is not None:
                 cfg.compact_interval_sec = args.compact_interval
             cfg.validate()
 
             server, runtime = create_http_server(cfg)
             runtime.start_background_tasks()
+
+            def _handle_stop(_signum: int, _frame: object) -> None:
+                threading.Thread(target=server.shutdown, daemon=True).start()
+
+            prev_handlers: list[tuple[int, object]] = []
+            for sig_name in ("SIGTERM", "SIGBREAK"):
+                sig = getattr(signal, sig_name, None)
+                if sig is None:
+                    continue
+                try:
+                    prev_handlers.append((sig, signal.signal(sig, _handle_stop)))
+                except (OSError, ValueError):
+                    pass
+
             print(
                 f"chronohmgd v{__version__} listening on {cfg.base_url} "
                 f"(db={runtime.mem.store.db_path}, auth={'on' if cfg.auth_token else 'off'})",
@@ -113,11 +130,25 @@ def main(argv: list[str] | None = None) -> int:
             except KeyboardInterrupt:
                 print("\nShutting down chronohmgd...", flush=True)
             finally:
+                for sig, prev in prev_handlers:
+                    try:
+                        signal.signal(sig, prev)  # type: ignore[arg-type]
+                    except (OSError, ValueError):
+                        pass
                 server.server_close()
                 runtime.close()
             return 0
 
         if args.cmd == "mcp":
+            # Guarantee UTF-8 JSON-RPC pipes on Windows even without PYTHONUTF8=1.
+            for stream in (sys.stdin, sys.stdout):
+                reconf = getattr(stream, "reconfigure", None)
+                if callable(reconf):
+                    try:
+                        reconf(encoding="utf-8", errors="strict")
+                    except (OSError, ValueError):
+                        pass
+
             url = args.url or cfg.base_url
             db = args.db or cfg.db_path
             scope = args.scope or cfg.default_scope
@@ -132,7 +163,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"[chronohmgd-mcp] embedded WAL mode on {db}", file=sys.stderr, flush=True)
             with MemoryOS(
                 db_path=db,
-                cold_log=cfg.cold_log if db != ":memory:" else None,
+                cold_log=cfg.resolved_cold_log(db),
                 config=ChronoConfig(token_budget=cfg.budget, strict_scope=cfg.strict_scope),
             ) as mem:
                 srv = MCPServer(mem=mem, default_scope=scope)
@@ -161,7 +192,7 @@ def main(argv: list[str] | None = None) -> int:
             db = args.db or cfg.db_path
             print(json.dumps(build_ide_configs(url, db_path=db), indent=2))
             return 0
-    except (ValueError, ChronoHMGError) as exc:
+    except (ValueError, ChronoHMGError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
 

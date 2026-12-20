@@ -23,7 +23,8 @@ def normalize_proposition(text: str, max_chars: int = 512) -> str:
     """Deterministic 6-step NFC text normalizer keeping original display casing."""
     s = unicodedata.normalize("NFC", text)
     s = s.replace("\r\n", " ").replace("\r", " ").replace("\n", " ")
-    s = re.sub(r"[`*_~]+", "", s)
+    # Strip markdown ticks/stars/tildes and boundary underscores, preserving snake_case identifiers
+    s = re.sub(r"[`*~]+|(?<!\w)_+|_+(?!\w)", "", s)
     s = s.replace("\u2019", "'").replace("\u2018", "'")
     s = s.replace("\u201c", '"').replace("\u201d", '"')
     s = re.sub(r"\s+", " ", s).strip()

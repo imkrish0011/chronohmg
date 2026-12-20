@@ -78,8 +78,8 @@ def update_beta(
     beta_floor: float = 1e-6,
 ) -> tuple[float, float, float]:
     """Single-step monotonic Beta update (Eq. 25–26) with optional drift discount gamma."""
-    if weight <= 0.0:
-        raise ValueError("Evidence weight must be > 0")
+    if not math.isfinite(weight) or weight <= 0.0:
+        raise ValueError("Evidence weight must be finite and > 0")
     a = max(alpha_floor, gamma * alpha)
     b = max(beta_floor, gamma * beta)
     if direction == "+":

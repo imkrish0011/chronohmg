@@ -11,6 +11,7 @@ from __future__ import annotations
 from dataclasses import asdict
 import json
 import logging
+import math
 import sys
 from typing import Any, TextIO
 import urllib.error
@@ -156,24 +157,30 @@ class _HTTPBackend:
         req = urllib.request.Request(f"{self.base_url}{path}", headers=self._headers(), method="GET")
         try:
             with urllib.request.urlopen(req, timeout=self.timeout) as resp:
-                return dict(json.loads(resp.read().decode("utf-8")))
+                parsed = json.loads(resp.read().decode("utf-8"))
+                if not isinstance(parsed, dict):
+                    raise ChronoHMGError(f"Daemon returned non-object JSON for GET {path}")
+                return parsed
         except urllib.error.HTTPError as exc:
             detail = exc.read().decode("utf-8", errors="replace")
             raise ChronoHMGError(f"Daemon HTTP {exc.code}: {detail}") from exc
-        except (urllib.error.URLError, OSError) as exc:
+        except (urllib.error.URLError, OSError, json.JSONDecodeError) as exc:
             raise ChronoHMGError(f"Daemon unreachable at {self.base_url}: {exc}") from exc
 
     def post(self, path: str, payload: dict[str, Any]) -> dict[str, Any]:
         """Perform an authenticated POST JSON request and decode JSON."""
-        data = json.dumps(payload).encode("utf-8")
+        data = json.dumps(payload, allow_nan=False).encode("utf-8")
         req = urllib.request.Request(f"{self.base_url}{path}", data=data, headers=self._headers(), method="POST")
         try:
             with urllib.request.urlopen(req, timeout=self.timeout) as resp:
-                return dict(json.loads(resp.read().decode("utf-8")))
+                parsed = json.loads(resp.read().decode("utf-8"))
+                if not isinstance(parsed, dict):
+                    raise ChronoHMGError(f"Daemon returned non-object JSON for POST {path}")
+                return parsed
         except urllib.error.HTTPError as exc:
             detail = exc.read().decode("utf-8", errors="replace")
             raise ChronoHMGError(f"Daemon HTTP {exc.code}: {detail}") from exc
-        except (urllib.error.URLError, OSError) as exc:
+        except (urllib.error.URLError, OSError, json.JSONDecodeError) as exc:
             raise ChronoHMGError(f"Daemon unreachable at {self.base_url}: {exc}") from exc
 
 
@@ -182,7 +189,10 @@ def daemon_is_alive(base_url: str, timeout: float = 0.8) -> bool:
     try:
         req = urllib.request.Request(f"{base_url.rstrip('/')}/health", method="GET")
         with urllib.request.urlopen(req, timeout=timeout) as resp:
-            return resp.status == 200
+            if resp.status != 200:
+                return False
+            data = json.loads(resp.read().decode("utf-8"))
+            return isinstance(data, dict) and data.get("ok") is True and "version" in data
     except Exception:
         return False
 
@@ -208,10 +218,19 @@ class MCPServer:
         """Dispatch a tool call. Returns ``(result_dict, is_error)``."""
         try:
             if name == "memory_recall":
+                raw_budget = args.get("budget")
+                if raw_budget is None:
+                    budget_val: int | None = None
+                elif isinstance(raw_budget, bool):
+                    return {"error": "'budget' must be an integer >= 0"}, True
+                else:
+                    budget_val = int(raw_budget)
+                    if budget_val < 0:
+                        return {"error": "'budget' must be >= 0"}, True
                 payload = {
                     "query": str(args["query"]),
                     "scope": str(args.get("scope", self.default_scope)),
-                    "budget": args.get("budget"),
+                    "budget": budget_val,
                     "fmt": str(args.get("fmt", "markdown")),
                     "force_retrieve": bool(args.get("force_retrieve", False)),
                 }
@@ -222,7 +241,7 @@ class MCPServer:
                     res = self.mem.recall(
                         payload["query"],
                         scope=payload["scope"],
-                        budget=int(payload["budget"]) if payload["budget"] is not None else None,
+                        budget=budget_val,
                         fmt=payload["fmt"],
                         force_retrieve=payload["force_retrieve"],
                     )
@@ -252,10 +271,16 @@ class MCPServer:
                 return data, False
 
             if name == "memory_feedback":
+                raw_weight = args.get("weight", 1.0)
+                if isinstance(raw_weight, bool):
+                    return {"error": "'weight' must be a finite number > 0"}, True
+                weight = float(raw_weight)
+                if not math.isfinite(weight) or weight <= 0.0:
+                    return {"error": "'weight' must be a finite number > 0"}, True
                 payload = {
                     "mem_id": str(args["mem_id"]),
                     "direction": str(args["direction"]),
-                    "weight": float(args.get("weight", 1.0)),
+                    "weight": weight,
                 }
                 if self.http:
                     data = self.http.post("/v1/feedback", payload)
@@ -282,7 +307,12 @@ class MCPServer:
                 return data, False
 
             if name == "memory_timetravel":
-                tau = float(args["tau"])
+                raw_tau = args["tau"]
+                if isinstance(raw_tau, bool):
+                    return {"error": "'tau' must be a finite number"}, True
+                tau = float(raw_tau)
+                if not math.isfinite(tau):
+                    return {"error": "'tau' must be a finite number"}, True
                 scope = str(args.get("scope", self.default_scope))
                 if self.http:
                     qs = urllib.parse.urlencode({"tau": tau, "scope": scope})
@@ -317,7 +347,7 @@ class MCPServer:
             return {"error": f"unknown tool: {name}"}, True
         except SecretDetectedError as exc:
             return {"error": "secret_blocked", "rules": exc.rules}, True
-        except (KeyError, ValueError, ChronoHMGError) as exc:
+        except (KeyError, TypeError, ValueError, ChronoHMGError) as exc:
             return {"error": str(exc)}, True
 
     def _read_resource(self, uri: str) -> tuple[dict[str, Any] | None, str | None]:
@@ -337,11 +367,19 @@ class MCPServer:
         """Process a single decoded JSON-RPC 2.0 message. Returns response dict or ``None`` for notifications."""
         method = msg.get("method")
         req_id = msg.get("id")
-        params = msg.get("params") or {}
+        raw_params = msg.get("params")
+        params = {} if raw_params is None else raw_params
 
         # Notifications carry no id and expect no reply
         if req_id is None:
             return None
+
+        if not isinstance(params, dict):
+            return {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "error": {"code": -32602, "message": "'params' must be an object"},
+            }
 
         if method == "initialize":
             return {
@@ -362,7 +400,9 @@ class MCPServer:
 
         if method == "tools/call":
             name = str(params.get("name", ""))
-            raw_args = params.get("arguments") or {}
+            raw_args = params.get("arguments")
+            if raw_args is None:
+                raw_args = {}
             if not isinstance(raw_args, dict):
                 return {
                     "jsonrpc": "2.0",
@@ -425,6 +465,13 @@ class MCPServer:
                 out.flush()
                 continue
             if not isinstance(msg, dict):
+                err_resp = {
+                    "jsonrpc": "2.0",
+                    "id": None,
+                    "error": {"code": -32600, "message": "invalid request: expected JSON object"},
+                }
+                out.write(json.dumps(err_resp) + "\n")
+                out.flush()
                 continue
             resp = self.handle_message(msg)
             if resp is not None:

@@ -117,6 +117,27 @@ def test_cli_version_and_repr_helpers(capsys):
         assert "HMGStore(" in repr(mem.store)
 
 
+def test_recall_orders_results_by_utility_not_shortest_token_cost():
+    with MemoryOS(budget=640) as mem:
+        mem.ingest(
+            "Detailed architecture rule: format API error responses strictly as RFC 7807 Problem Details JSON with type, title, status, detail fields.",
+            turn_id="t1", scope="repo:api",
+            candidates=[CandidateDraft(
+                "Detailed architecture rule: format API error responses strictly as RFC 7807 Problem Details JSON with type, title, status, detail fields.",
+                category="Constraint", slot_key="api.errors", salience=0.95,
+            )],
+        )
+        mem.ingest(
+            "API errors use RFC 7807.",
+            turn_id="t2", scope="repo:api",
+            candidates=[CandidateDraft("API errors use RFC 7807.", category="Preference", salience=0.80)],
+        )
+        res = mem.recall("How should API error responses be formatted as RFC 7807 Problem Details?", scope="repo:api", force_retrieve=True)
+        assert res.memory_ids
+        top_node = mem.store.get_node(res.memory_ids[0])
+        assert top_node is not None and "Problem Details" in top_node.pi
+
+
 class _FakeHTTPResp(io.BytesIO):
     def __enter__(self) -> "_FakeHTTPResp":
         return self

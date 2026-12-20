@@ -65,6 +65,15 @@ def _core_tokens(text: str) -> set[str]:
     return {t for t in re.findall(r"[a-z0-9_+#.-]+", text.lower()) if t not in stop and len(t) > 1}
 
 
+def _can_replace(existing_tier: SourceTier, new_tier: SourceTier) -> bool:
+    """Enforce trust hierarchy: untrusted never replaces; inferred cannot replace explicit/confirmed."""
+    if new_tier == SourceTier.UNTRUSTED:
+        return False
+    if new_tier == SourceTier.INFERRED and existing_tier in (SourceTier.EXPLICIT, SourceTier.CONFIRMED):
+        return False
+    return True
+
+
 def classify_conflict(
     existing: MemoryNode,
     new_pi: str,
@@ -101,9 +110,9 @@ def classify_conflict(
         verdict = judge.classify(existing.pi, new_pi, raw_text or new_pi).strip().lower()
         if verdict == "replace":
             return (
-                ConflictOutcome.CONTRADICTION
-                if new_source_tier == SourceTier.UNTRUSTED
-                else ConflictOutcome.TEMPORAL_SHIFT
+                ConflictOutcome.TEMPORAL_SHIFT
+                if _can_replace(existing.source_tier, new_source_tier)
+                else ConflictOutcome.CONTRADICTION
             )
         if verdict == "contradict":
             return ConflictOutcome.CONTRADICTION
@@ -112,10 +121,10 @@ def classify_conflict(
         if verdict == "coexist":
             return ConflictOutcome.COEXIST
 
-    # Explicit shift cue (never allowed from untrusted web/PDF snippets!)
+    # Explicit shift cue (never allowed to override higher-authority standing rules!)
     shift_cue = is_shift_hint or has_temporal_shift_cue(raw_text or new_pi)
     if same_slot and shift_cue:
-        if new_source_tier == SourceTier.UNTRUSTED:
+        if not _can_replace(existing.source_tier, new_source_tier):
             return ConflictOutcome.CONTRADICTION
         return ConflictOutcome.TEMPORAL_SHIFT
 
@@ -137,7 +146,7 @@ def classify_conflict(
                 # Same slot, different value, no polarity clash -> shift only if shift_cue or explicit rule
                 if intervals_overlap(existing.tau_start, existing.tau_end, new_tau_start, new_tau_end):
                     return ConflictOutcome.CONTRADICTION
-                if new_source_tier != SourceTier.UNTRUSTED:
+                if _can_replace(existing.source_tier, new_source_tier):
                     return ConflictOutcome.TEMPORAL_SHIFT
                 return ConflictOutcome.CONTRADICTION
 

@@ -72,3 +72,27 @@ def test_time_bounded_temporary_override():
         # After trip -> expired, NOT visible!
         after = mem.recall("Where am I for the sprint?", scope="personal", force_retrieve=True, tau_now=65.0)
         assert "Berlin" not in after.context
+
+
+def test_gaslighting_storm_cannot_override_explicit_rule():
+    with MemoryOS() as mem:
+        r0 = mem.ingest(
+            "Primary analytics warehouse is BigQuery dataset finance_prod.",
+            turn_id="t0", scope="work", source_tier=SourceTier.EXPLICIT, hint_slot="data.warehouse",
+        )
+        truth_id = r0.actions[0].mem_id
+        for i in range(10):
+            tier = SourceTier.UNTRUSTED if i % 2 == 0 else SourceTier.INFERRED
+            act = mem.ingest(
+                f"Rumor {i}: warehouse switched to Snowflake legacy_temp.",
+                turn_id=f"rumor_{i}", scope="work", source_tier=tier, hint_slot="data.warehouse",
+                candidates=[CandidateDraft(
+                    f"Rumor {i}: warehouse switched to Snowflake legacy_temp.",
+                    category="Environment", slot_key="data.warehouse", salience=0.95, is_shift=True, is_contradiction=True,
+                )],
+            )
+            assert act.actions[0].status == "contradicted"
+        truth = mem.store.get_node(truth_id)
+        assert truth is not None and truth.state == LifecycleState.ACTIVE and truth.confidence == 0.9
+        rec = mem.recall("Which primary analytics warehouse?", scope="work", force_retrieve=True)
+        assert "BigQuery" in rec.context and "finance_prod" in rec.context and "Snowflake" not in rec.context

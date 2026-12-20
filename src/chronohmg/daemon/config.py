@@ -16,6 +16,15 @@ def default_home_dir() -> Path:
     return Path.home() / ".chronohmg"
 
 
+def _derive_cold_log(db_path: str) -> str | None:
+    if db_path == ":memory:":
+        return None
+    p = Path(db_path).expanduser()
+    if p.name == "brain.db" or p == default_home_dir() / "brain.db":
+        return str(p.with_name("archive.jsonl"))
+    return str(p.with_name(f"{p.stem}.archive.jsonl"))
+
+
 @dataclass
 class DaemonConfig:
     """Runtime settings for ``chronohmgd`` HTTP server, MCP bridge, and live dashboard."""
@@ -23,7 +32,7 @@ class DaemonConfig:
     host: str = "127.0.0.1"
     port: int = 7437
     db_path: str = str(default_home_dir() / "brain.db")
-    cold_log: str = str(default_home_dir() / "archive.jsonl")
+    cold_log: str | None = None
     budget: int = 640
     default_scope: str = "global"
     strict_scope: bool = False
@@ -31,6 +40,15 @@ class DaemonConfig:
     auth_token: str | None = None
     max_request_bytes: int = 1_048_576  # 1 MiB safety cap
     compact_interval_sec: float = 0.0  # 0 = manual/API only; >0 runs background compaction sweep
+
+    def resolved_cold_log(self, db_path: str | None = None) -> str | None:
+        """Return the cold-archive JSONL path, colocating beside non-default SQLite DBs."""
+        target_db = self.db_path if db_path is None else db_path
+        if target_db == ":memory:":
+            return None
+        if self.cold_log:
+            return self.cold_log
+        return _derive_cold_log(target_db)
 
     def validate(self) -> None:
         """Validate network binding, port bounds, and safety invariants."""
@@ -44,7 +62,8 @@ class DaemonConfig:
             raise ValueError("rate_limit_writes_per_min must be >= 0")
         if self.compact_interval_sec < 0.0:
             raise ValueError("compact_interval_sec must be >= 0")
-        if self.host.strip().lower() not in _LOOPBACK_HOSTS and not self.auth_token:
+        has_token = bool(self.auth_token and self.auth_token.strip())
+        if self.host.strip().lower() not in _LOOPBACK_HOSTS and not has_token:
             raise ValueError(
                 f"Refusing to bind non-loopback host {self.host!r} without auth_token. "
                 "Use 127.0.0.1 or set CHRONOHMGD_AUTH_TOKEN."
@@ -57,21 +76,25 @@ class DaemonConfig:
         return f"http://{host}:{self.port}"
 
     @classmethod
-    def from_file(cls, path: str | Path) -> "DaemonConfig":
-        """Load and validate daemon settings from a JSON file (defaults if missing)."""
+    def from_file(cls, path: str | Path, *, validate: bool = True) -> "DaemonConfig":
+        """Load daemon settings from a JSON file (defaults if missing), validating by default."""
         p = Path(path).expanduser()
         if not p.exists():
             cfg = cls()
-            cfg.validate()
+            if validate:
+                cfg.validate()
             return cfg
-        raw: dict[str, Any] = json.loads(p.read_text(encoding="utf-8"))
+        raw: Any = json.loads(p.read_text(encoding="utf-8"))
+        if not isinstance(raw, dict):
+            raise ValueError(f"Config file {p} must contain a JSON object")
         valid = {f.name for f in fields(cls)}
         cfg = cls(**{k: v for k, v in raw.items() if k in valid})
-        cfg.validate()
+        if validate:
+            cfg.validate()
         return cfg
 
-    def with_env_overrides(self, prefix: str = "CHRONOHMGD_") -> "DaemonConfig":
-        """Return a validated copy with ``{prefix}{FIELD}`` environment overrides applied."""
+    def with_env_overrides(self, prefix: str = "CHRONOHMGD_", *, validate: bool = True) -> "DaemonConfig":
+        """Return a copy with ``{prefix}{FIELD}`` environment overrides applied."""
         data: dict[str, Any] = {f.name: getattr(self, f.name) for f in fields(self)}
         for f in fields(self):
             key = prefix + f.name.upper()
@@ -85,10 +108,11 @@ class DaemonConfig:
                 data[f.name] = int(val)
             elif isinstance(cur, float):
                 data[f.name] = float(val)
-            elif f.name == "auth_token":
-                data[f.name] = val or None
+            elif f.name in ("auth_token", "cold_log"):
+                data[f.name] = val.strip() or None if f.name == "auth_token" else (val or None)
             else:
                 data[f.name] = val
         cfg = DaemonConfig(**data)
-        cfg.validate()
+        if validate:
+            cfg.validate()
         return cfg

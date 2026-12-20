@@ -41,6 +41,7 @@ class ChronoConfig:
     gamma_hop: float = 0.85
     seed_k: int = 10
     seed_phi: float = 0.5
+    min_seed_sim: float = 0.08
     branch_rho: float = 0.5
     max_hops: int = 2
     token_budget: int = 640
@@ -91,6 +92,8 @@ class ChronoConfig:
             raise ValueError("gamma_hop must be in (0, 1]")
         if self.seed_k < 1 or not (0.0 < self.seed_phi <= 1.0):
             raise ValueError("seed_k >= 1 and seed_phi in (0, 1] required")
+        if not (0.0 <= self.min_seed_sim < 1.0):
+            raise ValueError("min_seed_sim must be in [0, 1)")
         if not (0.0 < self.branch_rho <= 1.0) or self.max_hops < 0:
             raise ValueError("branch_rho in (0, 1] and max_hops >= 0 required")
         if self.token_budget < 0 or self.header_reserve_tokens < 0:
