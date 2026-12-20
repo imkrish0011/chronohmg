@@ -1,0 +1,766 @@
+"""SQLite WAL hot graph store + crash-safe SHA-256-chained JSONL cold archive (A_cold)."""
+
+from __future__ import annotations
+
+from contextlib import contextmanager
+from datetime import datetime, timezone
+import hashlib
+import json
+import os
+from pathlib import Path
+import sqlite3
+import threading
+from typing import Any, Iterator
+
+from .encoding import pack_vector, unpack_vector
+from .models import Edge, EdgeType, EmbedderMismatchError, EvidenceRecord, LifecycleState, MemoryNode, SourceTier
+
+SCHEMA_VERSION = "1"
+GENESIS_HASH = "0" * 64
+
+_DDL = """
+CREATE TABLE IF NOT EXISTS meta (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS memories (
+    id                TEXT PRIMARY KEY,
+    pi                TEXT NOT NULL,
+    embedding         BLOB NOT NULL,
+    tau_obs           REAL NOT NULL,
+    obs_iso           TEXT NOT NULL,
+    tau_start         REAL NOT NULL,
+    tau_end           REAL,
+    tau_upd           REAL NOT NULL,
+    category          TEXT NOT NULL,
+    layer             INTEGER NOT NULL CHECK(layer IN (0, 1, 2)),
+    scope             TEXT NOT NULL DEFAULT 'global',
+    slot_key          TEXT,
+    state             TEXT NOT NULL CHECK(state IN ('candidate','validated','active','stale','archived')),
+    source_tier       TEXT NOT NULL DEFAULT 'explicit',
+    alpha             REAL NOT NULL CHECK(alpha > 0),
+    beta              REAL NOT NULL CHECK(beta > 0),
+    confidence        REAL NOT NULL CHECK(confidence > 0 AND confidence < 1),
+    importance        REAL NOT NULL CHECK(importance > 0 AND importance < 1),
+    freq_count        INTEGER NOT NULL DEFAULT 1,
+    salience          REAL NOT NULL DEFAULT 0.5,
+    token_cost        INTEGER NOT NULL CHECK(token_cost >= 1),
+    t_create          TEXT NOT NULL,
+    agent_id          TEXT NOT NULL DEFAULT 'local',
+    provenance_json   TEXT NOT NULL,
+    derived_from_json TEXT NOT NULL DEFAULT '[]',
+    replaces_prev_id  TEXT,
+    prev_tau_end      REAL,
+    archived_children INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE INDEX IF NOT EXISTS idx_mem_active_scope ON memories(state, scope, layer, tau_end);
+CREATE INDEX IF NOT EXISTS idx_mem_slot         ON memories(slot_key, scope, state);
+CREATE INDEX IF NOT EXISTS idx_mem_tcreate      ON memories(t_create);
+CREATE INDEX IF NOT EXISTS idx_mem_compact      ON memories(state, layer, tau_upd);
+
+CREATE TABLE IF NOT EXISTS edges (
+    src       TEXT NOT NULL REFERENCES memories(id) ON DELETE CASCADE,
+    dst       TEXT NOT NULL REFERENCES memories(id) ON DELETE CASCADE,
+    edge_type TEXT NOT NULL,
+    weight    REAL NOT NULL CHECK(weight >= 0.0 AND weight <= 1.0),
+    last_tau  REAL NOT NULL,
+    meta_json TEXT NOT NULL DEFAULT '{}',
+    PRIMARY KEY (src, dst, edge_type)
+);
+CREATE INDEX IF NOT EXISTS idx_edges_dst ON edges(dst, edge_type);
+
+CREATE TABLE IF NOT EXISTS evidence_log (
+    log_id       INTEGER PRIMARY KEY AUTOINCREMENT,
+    mem_id       TEXT NOT NULL,
+    turn_id      TEXT NOT NULL,
+    d_alpha      REAL NOT NULL,
+    d_beta       REAL NOT NULL,
+    d_freq       INTEGER NOT NULL DEFAULT 0,
+    prev_tau_upd REAL NOT NULL,
+    prev_state   TEXT NOT NULL,
+    created_tau  REAL NOT NULL,
+    created_iso  TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_evlog_turn ON evidence_log(turn_id);
+CREATE INDEX IF NOT EXISTS idx_evlog_mem  ON evidence_log(mem_id);
+
+CREATE TABLE IF NOT EXISTS concept_transitions (
+    src_hub  TEXT NOT NULL,
+    dst_hub  TEXT NOT NULL,
+    prob     REAL NOT NULL CHECK(prob >= 0.0 AND prob <= 1.0),
+    last_tau REAL NOT NULL,
+    PRIMARY KEY (src_hub, dst_hub)
+);
+
+CREATE TABLE IF NOT EXISTS events (
+    ev_id    INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts_iso   TEXT NOT NULL,
+    tau      REAL NOT NULL,
+    kind     TEXT NOT NULL,
+    agent_id TEXT NOT NULL,
+    scope    TEXT NOT NULL,
+    summary  TEXT NOT NULL
+);
+"""
+
+
+def _utc_now_iso() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _row_to_node(row: sqlite3.Row) -> MemoryNode:
+    return MemoryNode(
+        id=row["id"],
+        pi=row["pi"],
+        tau_obs=row["tau_obs"],
+        obs_iso=row["obs_iso"],
+        tau_start=row["tau_start"],
+        tau_end=row["tau_end"],
+        tau_upd=row["tau_upd"],
+        category=row["category"],
+        layer=row["layer"],
+        scope=row["scope"],
+        slot_key=row["slot_key"],
+        state=LifecycleState(row["state"]),
+        source_tier=SourceTier(row["source_tier"]),
+        alpha=row["alpha"],
+        beta=row["beta"],
+        confidence=row["confidence"],
+        importance=row["importance"],
+        freq_count=row["freq_count"],
+        salience=row["salience"],
+        token_cost=row["token_cost"],
+        t_create=row["t_create"],
+        agent_id=row["agent_id"],
+        provenance=json.loads(row["provenance_json"]),
+        derived_from=json.loads(row["derived_from_json"]),
+        replaces_prev_id=row["replaces_prev_id"],
+        prev_tau_end=row["prev_tau_end"],
+        archived_children=row["archived_children"],
+        embedding=unpack_vector(row["embedding"]),
+    )
+
+
+def _row_to_edge(row: sqlite3.Row) -> Edge:
+    return Edge(
+        src=row["src"],
+        dst=row["dst"],
+        edge_type=EdgeType(row["edge_type"]),
+        weight=row["weight"],
+        last_tau=row["last_tau"],
+        meta=json.loads(row["meta_json"]),
+    )
+
+
+class HMGStore:
+    """Thread-safe SQLite WAL graph store paired with append-only JSONL cold archive."""
+
+    def __init__(
+        self,
+        db_path: str | Path = ":memory:",
+        cold_log: str | Path | None = None,
+        *,
+        vector_pack: str = "float32",
+        embed_model_id: str = "hash:sha256-123gram:128",
+        embed_dim: int = 128,
+        max_events_retained: int = 10_000,
+    ) -> None:
+        self.db_path = str(db_path)
+        self.is_memory = self.db_path == ":memory:"
+        self.vector_pack = vector_pack
+        self.max_events_retained = max_events_retained
+        self._lock = threading.RLock()
+        self._in_txn = False
+
+        if not self.is_memory:
+            p = Path(self.db_path).expanduser()
+            p.parent.mkdir(parents=True, exist_ok=True)
+            self.db_path = str(p)
+            self.cold_log: Path | None = (
+                Path(cold_log).expanduser() if cold_log is not None else p.with_suffix(".archive.jsonl")
+            )
+            self.cold_log.parent.mkdir(parents=True, exist_ok=True)
+        else:
+            self.cold_log = Path(cold_log).expanduser() if cold_log is not None else None
+            if self.cold_log is not None:
+                self.cold_log.parent.mkdir(parents=True, exist_ok=True)
+
+        self._conn = sqlite3.connect(self.db_path, check_same_thread=False, timeout=5.0)
+        self._conn.row_factory = sqlite3.Row
+        self._conn.execute("PRAGMA busy_timeout = 5000;")
+        self._conn.execute("PRAGMA foreign_keys = ON;")
+        self._conn.execute("PRAGMA temp_store = MEMORY;")
+        if not self.is_memory:
+            self._conn.execute("PRAGMA journal_mode = WAL;")
+            self._conn.execute("PRAGMA synchronous = NORMAL;")
+        self._conn.executescript(_DDL)
+        self._conn.commit()
+
+        # Meta initialization & embedder mismatch safety gate
+        self._ensure_meta("schema_version", SCHEMA_VERSION)
+        self._ensure_meta("logical_clock", "0.0")
+        self._ensure_meta("last_cold_hash", GENESIS_HASH)
+        self._ensure_meta("cold_seq", "0")
+
+        existing_model = self.get_meta("embed_model_id")
+        if existing_model is None:
+            self.set_meta("embed_model_id", embed_model_id)
+            self.set_meta("embed_dim", str(embed_dim))
+        elif existing_model != embed_model_id:
+            raise EmbedderMismatchError(
+                f"Database was embedded with '{existing_model}', but current embedder is "
+                f"'{embed_model_id}'. Run reindex() or switch back to matching embedder."
+            )
+
+    def close(self) -> None:
+        with self._lock:
+            if not self.is_memory:
+                try:
+                    self._conn.execute("PRAGMA wal_checkpoint(PASSIVE);")
+                except sqlite3.Error:
+                    pass
+            self._conn.close()
+
+    @contextmanager
+    def transaction(self) -> Iterator[None]:
+        with self._lock:
+            if self._in_txn:
+                yield
+                return
+            self._in_txn = True
+            try:
+                yield
+                self._conn.commit()
+            except Exception:
+                self._conn.rollback()
+                raise
+            finally:
+                self._in_txn = False
+
+    def _maybe_commit(self) -> None:
+        if not self._in_txn:
+            self._conn.commit()
+
+    def _ensure_meta(self, key: str, value: str) -> None:
+        with self._lock:
+            self._conn.execute("INSERT OR IGNORE INTO meta(key, value) VALUES (?, ?)", (key, value))
+            self._maybe_commit()
+
+    def get_meta(self, key: str) -> str | None:
+        with self._lock:
+            row = self._conn.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
+            return str(row["value"]) if row else None
+
+    def set_meta(self, key: str, value: str) -> None:
+        with self._lock:
+            self._conn.execute(
+                "INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (key, value),
+            )
+            self._maybe_commit()
+
+    def get_clock(self) -> float:
+        return float(self.get_meta("logical_clock") or "0.0")
+
+    def tick_clock(self, step: float = 1.0) -> float:
+        with self._lock:
+            cur = self.get_clock()
+            nxt = cur + step
+            self.set_meta("logical_clock", f"{nxt:.6f}")
+            return nxt
+
+    # --- Node CRUD ---
+
+    def upsert_node(self, node: MemoryNode) -> None:
+        blob = pack_vector(node.embedding, self.vector_pack)
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT INTO memories (
+                    id, pi, embedding, tau_obs, obs_iso, tau_start, tau_end, tau_upd,
+                    category, layer, scope, slot_key, state, source_tier,
+                    alpha, beta, confidence, importance, freq_count, salience,
+                    token_cost, t_create, agent_id, provenance_json, derived_from_json,
+                    replaces_prev_id, prev_tau_end, archived_children
+                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                ON CONFLICT(id) DO UPDATE SET
+                    embedding=excluded.embedding,
+                    tau_start=excluded.tau_start,
+                    tau_end=excluded.tau_end,
+                    tau_upd=excluded.tau_upd,
+                    state=excluded.state,
+                    alpha=excluded.alpha,
+                    beta=excluded.beta,
+                    confidence=excluded.confidence,
+                    importance=excluded.importance,
+                    freq_count=excluded.freq_count,
+                    salience=excluded.salience,
+                    provenance_json=excluded.provenance_json,
+                    archived_children=excluded.archived_children
+                """,
+                (
+                    node.id,
+                    node.pi,
+                    blob,
+                    node.tau_obs,
+                    node.obs_iso,
+                    node.tau_start,
+                    node.tau_end,
+                    node.tau_upd,
+                    node.category,
+                    node.layer,
+                    node.scope,
+                    node.slot_key,
+                    node.state.value,
+                    node.source_tier.value,
+                    node.alpha,
+                    node.beta,
+                    node.confidence,
+                    node.importance,
+                    node.freq_count,
+                    node.salience,
+                    node.token_cost,
+                    node.t_create,
+                    node.agent_id,
+                    json.dumps(node.provenance),
+                    json.dumps(node.derived_from),
+                    node.replaces_prev_id,
+                    node.prev_tau_end,
+                    node.archived_children,
+                ),
+            )
+            self._maybe_commit()
+
+    def get_node(self, mem_id: str) -> MemoryNode | None:
+        with self._lock:
+            row = self._conn.execute("SELECT * FROM memories WHERE id = ?", (mem_id,)).fetchone()
+            return _row_to_node(row) if row else None
+
+    def all_nodes(self, *, layer: int | None = None, state: LifecycleState | None = None) -> list[MemoryNode]:
+        clauses: list[str] = []
+        params: list[Any] = []
+        if layer is not None:
+            clauses.append("layer = ?")
+            params.append(layer)
+        if state is not None:
+            clauses.append("state = ?")
+            params.append(state.value)
+        sql = "SELECT * FROM memories"
+        if clauses:
+            sql += " WHERE " + " AND ".join(clauses)
+        sql += " ORDER BY tau_obs ASC, id ASC"
+        with self._lock:
+            rows = self._conn.execute(sql, params).fetchall()
+            return [_row_to_node(r) for r in rows]
+
+    def active_l0_nodes(self, tau_now: float) -> list[MemoryNode]:
+        with self._lock:
+            rows = self._conn.execute(
+                """
+                SELECT * FROM memories
+                WHERE state = 'active' AND layer = 0
+                  AND tau_start <= ?
+                  AND (tau_end IS NULL OR tau_end >= ?)
+                ORDER BY id ASC
+                """,
+                (tau_now, tau_now),
+            ).fetchall()
+            return [_row_to_node(r) for r in rows]
+
+    def candidate_matches_for_slot(self, slot_key: str) -> list[MemoryNode]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM memories WHERE slot_key = ? AND layer = 0 AND state != 'archived' ORDER BY tau_obs DESC",
+                (slot_key,),
+            ).fetchall()
+            return [_row_to_node(r) for r in rows]
+
+    def nodes_by_turn(self, turn_id: str) -> list[MemoryNode]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM memories WHERE t_create = ? AND layer = 0", (turn_id,)
+            ).fetchall()
+            return [_row_to_node(r) for r in rows]
+
+    def delete_nodes_cascade(self, mem_ids: set[str]) -> int:
+        if not mem_ids:
+            return 0
+        with self._lock:
+            placeholders = ",".join("?" for _ in mem_ids)
+            cur = self._conn.execute(
+                f"DELETE FROM memories WHERE id IN ({placeholders})", tuple(mem_ids)
+            )
+            self._maybe_commit()
+            return cur.rowcount
+
+    def increment_archived_children(self, hub_id: str, count: int = 1) -> None:
+        with self._lock:
+            self._conn.execute(
+                "UPDATE memories SET archived_children = archived_children + ? WHERE id = ?",
+                (count, hub_id),
+            )
+            self._maybe_commit()
+
+    def update_embedding(self, mem_id: str, vec: list[float] | tuple[float, ...]) -> None:
+        blob = pack_vector(vec, self.vector_pack)
+        with self._lock:
+            self._conn.execute("UPDATE memories SET embedding = ? WHERE id = ?", (blob, mem_id))
+            self._maybe_commit()
+
+    def list_scopes(self) -> dict[str, dict[str, int]]:
+        out: dict[str, dict[str, int]] = {}
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT scope, state, COUNT(*) AS cnt FROM memories WHERE layer = 0 GROUP BY scope, state"
+            ).fetchall()
+            for r in rows:
+                sc = out.setdefault(r["scope"], {"active": 0, "validated": 0, "stale": 0, "archived": 0})
+                if r["state"] in sc:
+                    sc[r["state"]] = int(r["cnt"])
+        return out
+
+    # --- Edges ---
+
+    def upsert_edge(self, edge: Edge) -> None:
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT INTO edges(src, dst, edge_type, weight, last_tau, meta_json)
+                VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(src, dst, edge_type) DO UPDATE SET
+                    weight=excluded.weight,
+                    last_tau=excluded.last_tau,
+                    meta_json=excluded.meta_json
+                """,
+                (
+                    edge.src,
+                    edge.dst,
+                    edge.edge_type.value,
+                    max(0.0, min(1.0, edge.weight)),
+                    edge.last_tau,
+                    json.dumps(edge.meta),
+                ),
+            )
+            self._maybe_commit()
+
+    def get_edge(self, src: str, dst: str, edge_type: EdgeType) -> Edge | None:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM edges WHERE src = ? AND dst = ? AND edge_type = ?",
+                (src, dst, edge_type.value),
+            ).fetchone()
+            return _row_to_edge(row) if row else None
+
+    def incident_edges(self, node_id: str, *, edge_types: set[str] | None = None) -> list[Edge]:
+        with self._lock:
+            if edge_types:
+                ph = ",".join("?" for _ in edge_types)
+                rows = self._conn.execute(
+                    f"SELECT * FROM edges WHERE (src = ? OR dst = ?) AND edge_type IN ({ph})",
+                    (node_id, node_id, *edge_types),
+                ).fetchall()
+            else:
+                rows = self._conn.execute(
+                    "SELECT * FROM edges WHERE src = ? OR dst = ?", (node_id, node_id)
+                ).fetchall()
+            return [_row_to_edge(r) for r in rows]
+
+    def outgoing_edges(self, src: str, edge_type: EdgeType | None = None) -> list[Edge]:
+        with self._lock:
+            if edge_type is not None:
+                rows = self._conn.execute(
+                    "SELECT * FROM edges WHERE src = ? AND edge_type = ?", (src, edge_type.value)
+                ).fetchall()
+            else:
+                rows = self._conn.execute("SELECT * FROM edges WHERE src = ?", (src,)).fetchall()
+            return [_row_to_edge(r) for r in rows]
+
+    def incoming_edges(self, dst: str, edge_type: EdgeType | None = None) -> list[Edge]:
+        with self._lock:
+            if edge_type is not None:
+                rows = self._conn.execute(
+                    "SELECT * FROM edges WHERE dst = ? AND edge_type = ?", (dst, edge_type.value)
+                ).fetchall()
+            else:
+                rows = self._conn.execute("SELECT * FROM edges WHERE dst = ?", (dst,)).fetchall()
+            return [_row_to_edge(r) for r in rows]
+
+    def all_edges(self) -> list[Edge]:
+        with self._lock:
+            rows = self._conn.execute("SELECT * FROM edges").fetchall()
+            return [_row_to_edge(r) for r in rows]
+
+    def node_degree(self, node_id: str) -> int:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT COUNT(*) AS cnt FROM edges WHERE src = ? OR dst = ?", (node_id, node_id)
+            ).fetchone()
+            return int(row["cnt"]) if row else 0
+
+    def max_degree(self) -> int:
+        with self._lock:
+            row = self._conn.execute(
+                """
+                SELECT MAX(deg) AS md FROM (
+                    SELECT node_id, COUNT(*) AS deg FROM (
+                        SELECT src AS node_id FROM edges
+                        UNION ALL
+                        SELECT dst AS node_id FROM edges
+                    ) GROUP BY node_id
+                )
+                """
+            ).fetchone()
+            return int(row["md"]) if row and row["md"] is not None else 0
+
+    def derived_children(self, parent_id: str) -> list[str]:
+        """Forward causal derivation children (strictly excludes Replaces edges!)."""
+        out: set[str] = set()
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT dst FROM edges WHERE src = ? AND edge_type = ?",
+                (parent_id, EdgeType.DERIVED_FROM.value),
+            ).fetchall()
+            for r in rows:
+                out.add(r["dst"])
+            # Also check derived_from_json defensively for any node referencing parent_id
+            l0_rows = self._conn.execute(
+                "SELECT id, derived_from_json FROM memories WHERE layer = 0 AND derived_from_json != '[]'"
+            ).fetchall()
+            for r in l0_rows:
+                parents = json.loads(r["derived_from_json"])
+                if parent_id in parents:
+                    out.add(r["id"])
+        return sorted(out)
+
+    # --- Evidence Log ---
+
+    def append_evidence_log(
+        self,
+        mem_id: str,
+        turn_id: str,
+        d_alpha: float,
+        d_beta: float,
+        d_freq: int,
+        prev_tau_upd: float,
+        prev_state: str,
+        created_tau: float,
+    ) -> None:
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT INTO evidence_log
+                (mem_id, turn_id, d_alpha, d_beta, d_freq, prev_tau_upd, prev_state, created_tau, created_iso)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (mem_id, turn_id, d_alpha, d_beta, d_freq, prev_tau_upd, prev_state, created_tau, _utc_now_iso()),
+            )
+            self._maybe_commit()
+
+    def evidence_log_for_mem(self, mem_id: str) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM evidence_log WHERE mem_id = ? ORDER BY log_id ASC", (mem_id,)
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def pop_evidence_for_turns(self, turn_ids: set[str]) -> list[EvidenceRecord]:
+        if not turn_ids:
+            return []
+        with self._lock:
+            ph = ",".join("?" for _ in turn_ids)
+            rows = self._conn.execute(
+                f"SELECT * FROM evidence_log WHERE turn_id IN ({ph}) ORDER BY log_id DESC",
+                tuple(turn_ids),
+            ).fetchall()
+            self._conn.execute(f"DELETE FROM evidence_log WHERE turn_id IN ({ph})", tuple(turn_ids))
+            self._maybe_commit()
+            return [
+                EvidenceRecord(
+                    log_id=r["log_id"],
+                    mem_id=r["mem_id"],
+                    turn_id=r["turn_id"],
+                    d_alpha=r["d_alpha"],
+                    d_beta=r["d_beta"],
+                    d_freq=r["d_freq"],
+                    prev_tau_upd=r["prev_tau_upd"],
+                    prev_state=r["prev_state"],
+                    created_tau=r["created_tau"],
+                    created_iso=r["created_iso"],
+                )
+                for r in rows
+            ]
+
+    # --- Markov Concept Transitions ---
+
+    def get_transition_row(self, src_hub: str) -> dict[str, float]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT dst_hub, prob FROM concept_transitions WHERE src_hub = ?", (src_hub,)
+            ).fetchall()
+            return {r["dst_hub"]: float(r["prob"]) for r in rows}
+
+    def set_transition_row(self, src_hub: str, probs: dict[str, float], tau_now: float) -> None:
+        with self._lock:
+            self._conn.execute("DELETE FROM concept_transitions WHERE src_hub = ?", (src_hub,))
+            for dst_hub, prob in probs.items():
+                self._conn.execute(
+                    "INSERT INTO concept_transitions(src_hub, dst_hub, prob, last_tau) VALUES (?, ?, ?, ?)",
+                    (src_hub, dst_hub, max(0.0, min(1.0, prob)), tau_now),
+                )
+            self._maybe_commit()
+
+    # --- Events ---
+
+    def log_event(self, tau: float, kind: str, agent_id: str, scope: str, summary: str) -> None:
+        clipped = summary.replace("\n", " ")[:96]
+        with self._lock:
+            self._conn.execute(
+                "INSERT INTO events(ts_iso, tau, kind, agent_id, scope, summary) VALUES (?, ?, ?, ?, ?, ?)",
+                (_utc_now_iso(), tau, kind, agent_id, scope, clipped),
+            )
+            if self.max_events_retained > 0:
+                self._conn.execute(
+                    "DELETE FROM events WHERE ev_id <= (SELECT MAX(ev_id) - ? FROM events)",
+                    (self.max_events_retained,),
+                )
+            self._maybe_commit()
+
+    def recent_events(self, limit: int = 50) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM events ORDER BY ev_id DESC LIMIT ?", (limit,)
+            ).fetchall()
+            return [dict(r) for r in reversed(rows)]
+
+    # --- Cold Archive (append-only SHA-256 hash chain) ---
+
+    def append_cold_batch(
+        self,
+        items: list[tuple[MemoryNode, list[dict[str, Any]], str | None, str]],
+        tau_now: float,
+    ) -> int:
+        """Write + single fsync for a batch of hash-chained JSONL cold records (crash-safe & fast)."""
+        if not items:
+            return 0
+        prev_hash = self.get_meta("last_cold_hash") or GENESIS_HASH
+        seq = int(self.get_meta("cold_seq") or "0")
+        iso = _utc_now_iso()
+        buf = bytearray()
+        for node, dropped_edges, parent_hub_id, reason in items:
+            seq += 1
+            payload: dict[str, Any] = {
+                "v": 1,
+                "seq": seq,
+                "prev_hash": prev_hash,
+                "archived_tau": tau_now,
+                "archived_iso": iso,
+                "reason": reason,
+                "parent_hub_id": parent_hub_id,
+                "node": node.to_public_dict(include_embedding=False),
+                "edges_dropped": dropped_edges,
+            }
+            canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"))
+            digest = hashlib.sha256((prev_hash + "|" + canonical).encode("utf-8")).hexdigest()
+            payload["hash"] = digest
+            buf.extend((json.dumps(payload, sort_keys=True, separators=(",", ":")) + "\n").encode("utf-8"))
+            prev_hash = digest
+        raw = bytes(buf)
+        if self.cold_log is not None:
+            with self.cold_log.open("ab") as fh:
+                fh.write(raw)
+                fh.flush()
+                os.fsync(fh.fileno())
+        self.set_meta("last_cold_hash", prev_hash)
+        self.set_meta("cold_seq", str(seq))
+        return len(raw)
+
+    def append_cold_record(
+        self,
+        node: MemoryNode,
+        dropped_edges: list[dict[str, Any]],
+        parent_hub_id: str | None,
+        tau_now: float,
+        reason: str,
+    ) -> int:
+        """Write + fsync one hash-chained JSONL entry. Returns bytes written."""
+        prev_hash = self.get_meta("last_cold_hash") or GENESIS_HASH
+        seq = int(self.get_meta("cold_seq") or "0") + 1
+        payload: dict[str, Any] = {
+            "v": 1,
+            "seq": seq,
+            "prev_hash": prev_hash,
+            "archived_tau": tau_now,
+            "archived_iso": _utc_now_iso(),
+            "reason": reason,
+            "parent_hub_id": parent_hub_id,
+            "node": node.to_public_dict(include_embedding=False),
+            "edges_dropped": dropped_edges,
+        }
+        canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"))
+        digest = hashlib.sha256((prev_hash + "|" + canonical).encode("utf-8")).hexdigest()
+        payload["hash"] = digest
+        line = json.dumps(payload, sort_keys=True, separators=(",", ":")) + "\n"
+        raw = line.encode("utf-8")
+
+        if self.cold_log is not None:
+            with self.cold_log.open("ab") as fh:
+                fh.write(raw)
+                fh.flush()
+                os.fsync(fh.fileno())
+        self.set_meta("last_cold_hash", digest)
+        self.set_meta("cold_seq", str(seq))
+        return len(raw)
+
+    def verify_cold_archive(self) -> tuple[bool, int, str]:
+        """Recompute SHA-256 chain across archive.jsonl to detect tampering or truncation."""
+        if self.cold_log is None or not self.cold_log.exists():
+            return True, 0, "no cold archive yet"
+        prev = GENESIS_HASH
+        count = 0
+        with self.cold_log.open("r", encoding="utf-8") as fh:
+            for lineno, line in enumerate(fh, start=1):
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    rec = json.loads(line)
+                except json.JSONDecodeError as exc:
+                    return False, count, f"corrupt JSON at line {lineno}: {exc}"
+                claimed_hash = rec.pop("hash", None)
+                if rec.get("prev_hash") != prev:
+                    return False, count, f"broken prev_hash link at line {lineno}"
+                canonical = json.dumps(rec, sort_keys=True, separators=(",", ":"))
+                expected = hashlib.sha256((prev + "|" + canonical).encode("utf-8")).hexdigest()
+                if claimed_hash != expected:
+                    return False, count, f"hash mismatch at line {lineno}"
+                prev = claimed_hash
+                count += 1
+        return True, count, "ok"
+
+    def counts_summary(self) -> dict[str, Any]:
+        with self._lock:
+            by_state = {"candidate": 0, "validated": 0, "active": 0, "stale": 0, "archived": 0}
+            rows = self._conn.execute(
+                "SELECT state, COUNT(*) AS cnt FROM memories WHERE layer = 0 GROUP BY state"
+            ).fetchall()
+            for r in rows:
+                by_state[r["state"]] = int(r["cnt"])
+            hubs = int(
+                self._conn.execute("SELECT COUNT(*) FROM memories WHERE layer > 0").fetchone()[0]
+            )
+            edges = int(self._conn.execute("SELECT COUNT(*) FROM edges").fetchone()[0])
+            evlog = int(self._conn.execute("SELECT COUNT(*) FROM evidence_log").fetchone()[0])
+            cold = int(self.get_meta("cold_seq") or "0")
+            return {
+                "l0_by_state": by_state,
+                "hot_l0_total": sum(by_state.values()),
+                "hubs_l1_l2": hubs,
+                "hot_total": sum(by_state.values()) + hubs,
+                "edges": edges,
+                "evidence_log_rows": evlog,
+                "cold_archived": cold,
+                "logical_clock": self.get_clock(),
+                "embed_model_id": self.get_meta("embed_model_id"),
+            }

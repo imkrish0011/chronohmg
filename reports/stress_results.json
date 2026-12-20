@@ -1,0 +1,178 @@
+{
+  "suite_1": {
+    "n_users": 60,
+    "n_queries": 480,
+    "budget": 640,
+    "systems": {
+      "chronohmg": {
+        "truth_acc_pct": 100.0,
+        "stale_leak_pct": 0.0,
+        "noise_res_pct": 100.0,
+        "scope_leak_pct": 0.0,
+        "hop4_acc_pct": 100.0,
+        "cne_bypass_pct": 100.0,
+        "avg_tok_all": 80.34,
+        "avg_tok_gen": 0,
+        "avg_tok_mem": 128.54,
+        "tok_savings_pct": 68.06,
+        "mean_lat_ms": 0.993,
+        "p95_lat_ms": 2.613,
+        "knap_violations": 0
+      },
+      "naive_ow": {
+        "truth_acc_pct": 40.0,
+        "stale_leak_pct": 0.0,
+        "noise_res_pct": 0.0,
+        "scope_leak_pct": 100.0,
+        "hop4_acc_pct": 0.0,
+        "cne_bypass_pct": 0.0,
+        "avg_tok_all": 269.4,
+        "avg_tok_gen": 232.83,
+        "avg_tok_mem": 291.33,
+        "tok_savings_pct": -7.09,
+        "mean_lat_ms": 0.953,
+        "p95_lat_ms": 1.569,
+        "knap_violations": 0
+      },
+      "recency_rag": {
+        "truth_acc_pct": 80.0,
+        "stale_leak_pct": 20.0,
+        "noise_res_pct": 0.0,
+        "scope_leak_pct": 100.0,
+        "hop4_acc_pct": 0.0,
+        "cne_bypass_pct": 0.0,
+        "avg_tok_all": 253.34,
+        "avg_tok_gen": 211.88,
+        "avg_tok_mem": 278.21,
+        "tok_savings_pct": -0.71,
+        "mean_lat_ms": 1.079,
+        "p95_lat_ms": 1.646,
+        "knap_violations": 0
+      },
+      "flat_rag": {
+        "truth_acc_pct": 80.0,
+        "stale_leak_pct": 20.0,
+        "noise_res_pct": 0.0,
+        "scope_leak_pct": 100.0,
+        "hop4_acc_pct": 0.0,
+        "cne_bypass_pct": 0.0,
+        "avg_tok_all": 251.55,
+        "avg_tok_gen": 211.88,
+        "avg_tok_mem": 275.36,
+        "tok_savings_pct": 0.0,
+        "mean_lat_ms": 1.111,
+        "p95_lat_ms": 1.874,
+        "knap_violations": 0
+      }
+    }
+  },
+  "suite_2": {
+    "checkpoints": [
+      {
+        "turns": 500,
+        "hot_compacted": 240,
+        "hot_uncompacted": 500,
+        "cold_archived": 260,
+        "lat_compact_ms": 133.397,
+        "lat_uncompact_ms": 139.834,
+        "bit_equal": true
+      },
+      {
+        "turns": 1000,
+        "hot_compacted": 240,
+        "hot_uncompacted": 1000,
+        "cold_archived": 760,
+        "lat_compact_ms": 182.026,
+        "lat_uncompact_ms": 183.459,
+        "bit_equal": true
+      },
+      {
+        "turns": 2500,
+        "hot_compacted": 240,
+        "hot_uncompacted": 2500,
+        "cold_archived": 2260,
+        "lat_compact_ms": 131.794,
+        "lat_uncompact_ms": 140.585,
+        "bit_equal": true
+      },
+      {
+        "turns": 5000,
+        "hot_compacted": 240,
+        "hot_uncompacted": 5000,
+        "cold_archived": 4760,
+        "lat_compact_ms": 344.509,
+        "lat_uncompact_ms": 304.552,
+        "bit_equal": true
+      }
+    ],
+    "archive_ok": true,
+    "archive_records": 4760,
+    "archive_msg": "ok"
+  },
+  "suite_3": {
+    "levels": [
+      {
+        "p_err_pct": 0,
+        "chrono_acc_pct": 100.0,
+        "naive_ow_acc_pct": 100.0
+      },
+      {
+        "p_err_pct": 5,
+        "chrono_acc_pct": 100.0,
+        "naive_ow_acc_pct": 97.5
+      },
+      {
+        "p_err_pct": 10,
+        "chrono_acc_pct": 100.0,
+        "naive_ow_acc_pct": 97.5
+      },
+      {
+        "p_err_pct": 20,
+        "chrono_acc_pct": 100.0,
+        "naive_ow_acc_pct": 67.5
+      },
+      {
+        "p_err_pct": 30,
+        "chrono_acc_pct": 95.0,
+        "naive_ow_acc_pct": 67.5
+      }
+    ]
+  },
+  "suite_4": {
+    "n_worlds": 30,
+    "purge_pct": 100.0,
+    "restore_pct": 100.0,
+    "zero_collateral_pct": 100.0,
+    "surgical_mean_ms": 1.404,
+    "replay_mean_ms": 30.32,
+    "speedup_x": 21.6
+  },
+  "suite_5": {
+    "budgets": [
+      {
+        "budget": 160,
+        "linear_distinct_pct": 0.0,
+        "submod_distinct_pct": 40.0,
+        "gain_pts": 40.0
+      },
+      {
+        "budget": 220,
+        "linear_distinct_pct": 0.0,
+        "submod_distinct_pct": 40.0,
+        "gain_pts": 40.0
+      },
+      {
+        "budget": 300,
+        "linear_distinct_pct": 0.0,
+        "submod_distinct_pct": 40.0,
+        "gain_pts": 40.0
+      },
+      {
+        "budget": 420,
+        "linear_distinct_pct": 0.0,
+        "submod_distinct_pct": 40.0,
+        "gain_pts": 40.0
+      }
+    ]
+  }
+}

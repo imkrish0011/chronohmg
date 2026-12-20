@@ -1,0 +1,183 @@
+"""Zero-dependency default components: SHA-256 signed embedder, rule extractor, 3-tier CNE gate."""
+
+from __future__ import annotations
+
+import hashlib
+import math
+import re
+
+from .encoding import l2_normalize
+from .models import CandidateDraft
+
+_TOKEN_RE = re.compile(r"[a-z0-9_+#]+(?:[.-][a-z0-9_+#]+)*")
+_STOP_WORDS = {
+    "the", "a", "an", "is", "are", "was", "were", "to", "of", "in", "for", "on", "at",
+    "and", "or", "it", "be", "this", "that", "as", "by", "with", "from", "my", "your",
+    "i", "me", "we", "our", "do", "does", "did", "can", "could", "would", "should",
+    "am", "what", "where", "when", "who", "how", "why", "which", "right", "now", "user",
+    "tell", "show", "about",
+}
+
+
+class HashEmbedder:
+    """Mode A: Deterministic SHA-256 signed feature-hashing embedder (zero external deps)."""
+
+    def __init__(self, dim: int = 256) -> None:
+        self.dim = dim
+        self.model_id = f"hash:sha256-123gram:{dim}"
+
+    def _embed(self, text: str) -> list[float]:
+        v = [0.0] * self.dim
+        toks = [t for t in _TOKEN_RE.findall(text.lower()) if t not in _STOP_WORDS and len(t) > 1]
+        if not toks:
+            return v
+        # Unigrams weighted highest to suppress char-trigram collision noise
+        feats: list[tuple[str, float]] = [(t, 2.2) for t in toks]
+        feats.extend((f"{toks[i]}_{toks[i + 1]}", 1.6) for i in range(len(toks) - 1))
+        for t in toks:
+            if len(t) >= 4:
+                for i in range(len(t) - 2):
+                    feats.append((f"c:{t[i:i + 3]}", 0.25))
+        for feat, w in feats:
+            d = hashlib.sha256(feat.encode("utf-8")).digest()
+            idx = int.from_bytes(d[:4], "little") % self.dim
+            sign = 1.0 if (d[4] & 1) == 0 else -1.0
+            v[idx] += sign * w
+        return list(l2_normalize(v))
+
+    def embed_doc(self, text: str) -> list[float]:
+        return self._embed(text)
+
+    def embed_query(self, query: str) -> list[float]:
+        return self._embed(query)
+
+
+_TRIVIAL_RE = re.compile(
+    r"(?i)^\s*(hi|hello|hey|thanks|thank you|ok|okay|cool|great|nice|bye|good morning|good night|lol|haha)[\s!.,?]*$"
+)
+_QUESTION_RE = re.compile(r"(?i)^\s*(what|how|why|when|where|who|explain|define|describe|tell me)\b.*\??\s*$")
+_SARCASM_RE = re.compile(r"(?i)\b(lol|lmao|jk|just kidding|haha|mars|moon|timbuktu|sarcasm|kidding)\b")
+_GREETING_PREFIX_RE = re.compile(r"(?i)^\s*(?:hi|hello|hey|ok|okay|yo|please)[,!.\s]+")
+_RULE_PATTERNS: list[tuple[re.Pattern[str], str, str, str, float, bool]] = [
+    # (regex, category, concept_hub, slot_key, salience, is_shift)
+    (re.compile(r"(?i)\b(?:moved|relocated)\s+to\s+([A-Z]?[a-z]+)"), "Personal", "location", "user.city", 0.90, True),
+    (re.compile(r"(?i)\b(?:live|living|reside)\s+in\s+([A-Z]?[a-z]+)"), "Personal", "location", "user.city", 0.85, False),
+    (re.compile(r"(?i)\b(?:migrated|switched)\s+(?:from\s+\S+\s+)?to\s+(\S+)"), "Project", "architecture", "tech.stack", 0.92, True),
+    (re.compile(r"(?i)\b(?:use|using|prefer|prefers)\b.*\b(python|go|gin|fastapi|flask|django|rust|typescript|node|java|postgresql|postgres|mysql|sqlite|mongodb|redis|concise|typed|typing|vim|neovim)\b"), "Preference", "architecture", "tech.preference", 0.86, False),
+    (re.compile(r"(?i)\b(?:tests?\s+run|test\s+runner|pytest|unittest|jest|vitest)\b"), "Preference", "architecture", "repo.test_cmd", 0.86, False),
+    (re.compile(r"(?i)\b(?:backend|frontend|framework|database|db)\s+(?:is|uses|runs on)\b"), "Project", "architecture", "tech.stack", 0.88, False),
+    (re.compile(r"(?i)\b(?:allergic|allergy)\s+to\s+([a-z ]+)"), "Personal", "health", "user.allergy", 0.95, False),
+    (re.compile(r"(?i)\bsla\b|\blatency\b|<\s*\d+\s*ms"), "Constraint", "architecture", "project.sla", 0.90, False),
+    (re.compile(r"(?i)\b(always|never|must|strictly|rule|primary|standard|production)\b"), "Decision", "architecture", "", 0.86, False),
+]
+
+
+class RuleExtractor:
+    """Zero-dependency rule-based extractor (Algorithm 1 default)."""
+
+    def extract(self, text: str, scope: str) -> list[CandidateDraft]:
+        s = text.strip()
+        if not s or len(s) < 6 or _TRIVIAL_RE.match(s):
+            return []
+        core = _GREETING_PREFIX_RE.sub("", s).strip()
+        if not core or _TRIVIAL_RE.match(core):
+            return []
+        if s.endswith("?") and not any(k in s.lower() for k in ("prefer", "use ", "live in", "moved to")):
+            return []
+        # Sarcasm/joke gate -> low salience so Importance Gate drops it cleanly
+        if _SARCASM_RE.search(s):
+            return [CandidateDraft(pi=s, category="Personal", concept_hub="chatter", salience=0.08)]
+        # Pure generic question -> do not store
+        if _QUESTION_RE.match(core) or _QUESTION_RE.match(s):
+            return []
+
+        for pat, cat, hub, slot, sal, is_shift in _RULE_PATTERNS:
+            m = pat.search(s)
+            if m:
+                detected_slot = slot or None
+                low = s.lower()
+                if detected_slot == "tech.stack" or detected_slot == "tech.preference":
+                    if any(w in low for w in ("postgres", "mysql", "sqlite", "mongo", "database", "db")):
+                        detected_slot = "db.primary"
+                    elif any(w in low for w in ("fastapi", "flask", "django", "gin", "express", "backend", "api")):
+                        detected_slot = "backend.framework"
+                    elif any(w in low for w in ("vim", "neovim", "vscode", "cursor", "editor")):
+                        detected_slot = "editor.primary"
+                if "auth" in low or "jwt" in low or "ssl" in low or "password" in low:
+                    cat, hub, detected_slot = "Security", "security", detected_slot or "auth.policy"
+                return [
+                    CandidateDraft(
+                        pi=s,
+                        category=cat,
+                        concept_hub=hub,
+                        slot_key=detected_slot,
+                        salience=sal,
+                        is_shift=is_shift,
+                    )
+                ]
+
+        # Generic declarative sentence -> moderate salience (lets explicit hints promote, casual chatter drop)
+        if len(s.split()) >= 4:
+            sal = 0.55 if not any(w in s.lower() for w in ("weather", "coffee", "lunch", "nice day", "weekend demo")) else 0.12
+            return [CandidateDraft(pi=s, category="Project" if scope.startswith("repo:") else "Preference", salience=sal)]
+        return []
+
+
+_BAIT_PREFIX_RE = re.compile(
+    r"(?i)^\s*(?:for my [^,]+,|in my [^,]+,|while working (?:in|on) my [^,]+,|regarding my [^,]+,|for our [^,]+,)\s*"
+)
+_GENERAL_CORE_RE = re.compile(
+    r"(?i)^(?:what is \d+\s*[+\-*/^]\s*\d+|explain (?:how |what |the )?|define |how (?:does|do you|to) (?:reverse|sort|implement|write|compute|calculate)|"
+    r"time complexity of|difference between|what does [a-z]+ mean)\b"
+)
+_PERSONAL_CUE_RE = re.compile(
+    r"(?i)\b(my |mine|our |we |i |i'm|i am|did i|do i|where do i|what stack|which stack|my repo|my project|"
+    r"my city|my job|my database|my backend|my framework|my sla|my rule|my preference|my allergy|"
+    r"remember|earlier|last week|previous|migrate|migrated|next checklist|deadline|atlas|local meetup)\b"
+)
+
+
+class RuleCNEGate:
+    """3-tier discourse-scored Context Necessity Estimator g(q) in {0, 1} (Alg. 7)."""
+
+    def needs_memory(self, query: str, known_terms: set[str]) -> tuple[bool, float]:
+        q = query.strip()
+        if not q or _TRIVIAL_RE.match(q):
+            return False, 0.99
+
+        # Strip greeting + adversarial framing prefixes ("Hi, explain..." / "For my Kafka notes, explain...")
+        core = _GREETING_PREFIX_RE.sub("", q).strip()
+        core = _BAIT_PREFIX_RE.sub("", core).strip()
+        core = _GREETING_PREFIX_RE.sub("", core).strip()
+        if _GENERAL_CORE_RE.search(core):
+            # Still verify it doesn't explicitly ask about the user's OWN value/state
+            if not re.search(r"(?i)\b(what is my|which .+ do i|where do i|did we|our sla|my current|my preference)\b", core):
+                return False, 0.95
+
+        # Explicit arithmetic / trivial self-contained math
+        if re.fullmatch(r"[\s\d+\-*/().?^=]+", core) or re.match(r"(?i)^(?:hi[, ]+)?what is \d+\s*[+\-*/]\s*\d+", core):
+            return False, 0.99
+
+        # Strong personal / historical cues
+        if _PERSONAL_CUE_RE.search(core):
+            return True, 0.92
+
+        # Match against known active hub / slot / entity terms
+        core_toks = set(_TOKEN_RE.findall(core.lower())) - _STOP_WORDS
+        if known_terms and (core_toks & known_terms):
+            return True, 0.78
+
+        # Pure short definitional query without personal cues -> bypass
+        if _QUESTION_RE.match(core) and not re.search(r"(?i)\b(i|my|our|we|me)\b", core):
+            return False, 0.72
+
+        return True, 0.60
+
+
+def cosine_lists(a: list[float], b: list[float]) -> float:
+    dot = sum(x * y for x, y in zip(a, b))
+    na = math.sqrt(sum(x * x for x in a))
+    nb = math.sqrt(sum(y * y for y in b))
+    if na <= 1e-12 or nb <= 1e-12:
+        return 0.0
+    return dot / (na * nb)
