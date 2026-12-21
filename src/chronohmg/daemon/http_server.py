@@ -73,6 +73,22 @@ class DaemonRuntime:
         self._http_errors = 0
         self._stop_event = threading.Event()
         self._compact_thread: threading.Thread | None = None
+        self._cfg_clients_cache: tuple[float, list[str]] = (0.0, [])
+
+    def configured_clients(self, *, ttl_sec: float = 5.0) -> list[str]:
+        """Return locally configured MCP client IDs with a short cache to keep polling cheap."""
+        now = time.monotonic()
+        ts, cached = self._cfg_clients_cache
+        if ts > 0.0 and (now - ts) < ttl_sec:
+            return list(cached)
+        try:
+            from .doctor import detect_configured_clients
+
+            detected = detect_configured_clients()
+        except Exception:  # pragma: no cover - defensive read-only probe
+            detected = []
+        self._cfg_clients_cache = (now, detected)
+        return list(detected)
 
     def start_background_tasks(self) -> None:
         """Start the optional periodic compaction sweep when ``compact_interval_sec > 0``."""
@@ -400,6 +416,7 @@ class _ChronoHandler(BaseHTTPRequestHandler):
                     HTTPStatus.OK,
                     {
                         "agents": self.runtime.tracker.list_agents(),
+                        "configured_clients": self.runtime.configured_clients(),
                         "footprint": self.runtime.footprint_payload(),
                     },
                 )

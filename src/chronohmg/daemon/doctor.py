@@ -264,6 +264,34 @@ def _inspect_repo_sync(repo_root: Path) -> list[dict[str, Any]]:
     return out
 
 
+def detect_configured_clients(
+    *,
+    home: Path | None = None,
+    platform_name: str | None = None,
+    appdata: str | None = None,
+) -> list[str]:
+    """Return canonical hyphenated IDs of coding agents configured for ChronoHMG on disk.
+
+    Args:
+        home: Optional override for the user home directory.
+        platform_name: Optional override for ``sys.platform`` detection.
+        appdata: Optional override for Windows ``APPDATA``.
+
+    Returns:
+        Sorted-order list of configured client IDs (e.g. ``["antigravity", "opencode"]``).
+    """
+    paths = agent_config_paths(home=home, platform_name=platform_name, appdata=appdata)
+    configured: list[str] = []
+    for name in ("claude_code", "claude_desktop", "cursor", "antigravity"):
+        if _inspect_json_client(name, paths[name], is_opencode=False)["status"] == "ok":
+            configured.append(name.replace("_", "-"))
+    if _inspect_json_client("opencode", paths["opencode"], is_opencode=True)["status"] == "ok":
+        configured.append("opencode")
+    if _inspect_codex_toml(paths["codex"])["status"] == "ok":
+        configured.append("codex")
+    return configured
+
+
 def run_doctor(
     *,
     daemon_url: str = "http://127.0.0.1:7437",
