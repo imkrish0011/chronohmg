@@ -60,10 +60,13 @@ _TRIVIAL_RE = re.compile(
 _QUESTION_RE = re.compile(r"(?i)^\s*(what|how|why|when|where|who|explain|define|describe|tell me)\b.*\??\s*$")
 _SARCASM_RE = re.compile(r"(?i)\b(lol|lmao|jk|just kidding|haha|mars|moon|timbuktu|sarcasm|kidding)\b")
 _GREETING_PREFIX_RE = re.compile(r"(?i)^\s*(?:hi|hello|hey|ok|okay|yo|please)[,!.\s]+")
+_SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+(?=[A-Z0-9\"'])")
 _RULE_PATTERNS: list[tuple[re.Pattern[str], str, str, str, float, bool]] = [
     # (regex, category, concept_hub, slot_key, salience, is_shift)
     (re.compile(r"(?i)\b(?:moved|relocated)\s+to\s+([A-Z]?[a-z]+)"), "Personal", "location", "user.city", 0.90, True),
     (re.compile(r"(?i)\b(?:live|living|reside)\s+in\s+([A-Z]?[a-z]+)"), "Personal", "location", "user.city", 0.85, False),
+    (re.compile(r"(?i)\bmy name is\s+[A-Za-z]"), "Personal", "identity", "user.name", 0.90, False),
+    (re.compile(r"(?i)\b(?:i work at|working at|employed at|my role is|my job title is)\b"), "Personal", "profile", "user.role", 0.86, False),
     (re.compile(r"(?i)\b(?:move|push|reschedule|shift)\b.*\bdeadline\b.*\bto\b"), "Goal", "schedule", "project.deadline", 0.92, True),
     (re.compile(r"(?i)\b(?:deadline|due(?:\s+date)?|submission)\s+(?:is|on|by)\b"), "Goal", "schedule", "project.deadline", 0.88, False),
     (re.compile(r"(?i)\b(?:migrated|switched)\s+(?:from\s+\S+\s+)?to\s+(\S+)"), "Project", "architecture", "tech.stack", 0.92, True),
@@ -71,6 +74,8 @@ _RULE_PATTERNS: list[tuple[re.Pattern[str], str, str, str, float, bool]] = [
     (re.compile(r"(?i)\b(?:instead of)\b"), "Preference", "architecture", "", 0.86, False),
     (re.compile(r"(?i)\b(?:tests?\s+run|test\s+runner|pytest|unittest|jest|vitest)\b"), "Preference", "architecture", "repo.test_cmd", 0.86, False),
     (re.compile(r"(?i)\b(?:backend|frontend|framework|database|db|orm|guide|advisor|mentor|manager|lead)\s+(?:is|uses|runs on)\b"), "Project", "architecture", "tech.stack", 0.88, False),
+    (re.compile(r"(?i)\b(?:runs?\s+at|hosted\s+on|deployed\s+(?:on|to|at)|points?\s+to|bound\s+(?:to|strictly\s+to)|stored\s+in|served\s+(?:from|at)|built\s+with|written\s+in|listening\s+on)\b"), "Project", "deployment", "", 0.84, False),
+    (re.compile(r"(?i)\b(?:separate\s+from|lives?\s+in\s+repo|endpoint\s+is|port\s+is|cname|repository\s+\S+/\S+)\b"), "Project", "architecture", "", 0.84, False),
     (re.compile(r"(?i)\b(?:i am on|i'm on|running on|my os is)\s+(windows|linux|macos|ubuntu|mac|powershell|bash|zsh)\b"), "Environment", "environment", "user.env", 0.90, False),
     (re.compile(r"(?i)\b(?:stop\s+(?:giving|using|suggesting|writing|doing)|don'?t\s+(?:use|give|suggest)|do not\s+(?:use|give|suggest)|avoid|hate)\b"), "Constraint", "constraints", "", 0.88, False),
     (re.compile(r"(?i)\b(?:keep|format|enable|disable|enforce|require|standardized?)\b.*\b(?:formatted|strict|enabled|disabled|rfc\s*\d+|json|xml|typed|lint|mode|errors?|responses?|logs?|auth|ssl|tls)\b"), "Constraint", "architecture", "", 0.87, False),
@@ -78,33 +83,37 @@ _RULE_PATTERNS: list[tuple[re.Pattern[str], str, str, str, float, bool]] = [
     (re.compile(r"(?i)\bsla\b|\blatency\b|<\s*\d+\s*ms"), "Constraint", "architecture", "project.sla", 0.90, False),
     (re.compile(r"(?i)\b(always|never|must|strictly|rule|primary|standard|production)\b"), "Decision", "architecture", "", 0.86, False),
 ]
+_CHATTER_WORDS = ("weather", "coffee", "chai", "lunch", "nice day", "weekend demo", "listen to music", "movie night", "grabbed a cup")
 
 
 class RuleExtractor:
-    """Zero-dependency rule-based extractor (Algorithm 1 default)."""
+    """Zero-dependency rule-based extractor (Algorithm 1 default) with multi-sentence splitting."""
 
-    def extract(self, text: str, scope: str) -> list[CandidateDraft]:
-        """Extract candidate factual propositions from ``text`` using deterministic regex rules."""
-        s = text.strip()
+    def _extract_one(self, sentence: str, scope: str) -> CandidateDraft | None:
+        s = sentence.strip()
         if not s or len(s) < 6 or _TRIVIAL_RE.match(s):
-            return []
+            return None
         core = _GREETING_PREFIX_RE.sub("", s).strip()
         if not core or _TRIVIAL_RE.match(core):
-            return []
+            return None
         if s.endswith("?") and not any(k in s.lower() for k in ("prefer", "use ", "live in", "moved to")):
-            return []
+            return None
         # Sarcasm/joke gate -> low salience so Importance Gate drops it cleanly
         if _SARCASM_RE.search(s):
-            return [CandidateDraft(pi=s, category="Personal", concept_hub="chatter", salience=0.08)]
+            return CandidateDraft(pi=s, category="Personal", concept_hub="chatter", salience=0.08)
         # Pure generic question -> do not store
         if _QUESTION_RE.match(core) or _QUESTION_RE.match(s):
-            return []
+            return None
+        low = s.lower()
+        if any(w in low for w in _CHATTER_WORDS) and not any(
+            k in low for k in ("always ", "never ", "prefer ", "allergic", "must ")
+        ):
+            return CandidateDraft(pi=s, category="Personal", concept_hub="chatter", salience=0.12)
 
         for pat, cat, hub, slot, sal, is_shift in _RULE_PATTERNS:
             m = pat.search(s)
             if m:
                 detected_slot = slot or None
-                low = s.lower()
                 if detected_slot == "tech.stack" or detected_slot == "tech.preference":
                     if any(w in low for w in ("postgres", "mysql", "sqlite", "mongo", "database", "db")):
                         detected_slot = "db.primary"
@@ -114,22 +123,40 @@ class RuleExtractor:
                         detected_slot = "editor.primary"
                 if "auth" in low or "jwt" in low or "ssl" in low or "password" in low:
                     cat, hub, detected_slot = "Security", "security", detected_slot or "auth.policy"
-                return [
-                    CandidateDraft(
-                        pi=s,
-                        category=cat,
-                        concept_hub=hub,
-                        slot_key=detected_slot,
-                        salience=sal,
-                        is_shift=is_shift,
-                    )
-                ]
+                return CandidateDraft(
+                    pi=s,
+                    category=cat,
+                    concept_hub=hub,
+                    slot_key=detected_slot,
+                    salience=sal,
+                    is_shift=is_shift,
+                )
 
         # Generic declarative sentence -> moderate salience (lets explicit hints promote, casual chatter drop)
         if len(s.split()) >= 4:
-            sal = 0.55 if not any(w in s.lower() for w in ("weather", "coffee", "lunch", "nice day", "weekend demo")) else 0.12
-            return [CandidateDraft(pi=s, category="Project" if scope.startswith("repo:") else "Preference", salience=sal)]
-        return []
+            return CandidateDraft(
+                pi=s,
+                category="Project" if scope.startswith("repo:") else "Preference",
+                salience=0.55,
+            )
+        return None
+
+    def extract(self, text: str, scope: str) -> list[CandidateDraft]:
+        """Extract one or more candidate factual propositions from ``text`` using deterministic rules."""
+        raw = text.strip()
+        if not raw or len(raw) < 6:
+            return []
+        # Split multi-sentence turns while preserving URLs/decimals/versions (no dot-in-word split).
+        parts = [p.strip() for p in _SENTENCE_SPLIT_RE.split(raw) if p.strip()]
+        if len(parts) <= 1:
+            one = self._extract_one(raw, scope)
+            return [one] if one is not None else []
+        drafts: list[CandidateDraft] = []
+        for part in parts:
+            one = self._extract_one(part, scope)
+            if one is not None:
+                drafts.append(one)
+        return drafts
 
 
 _BAIT_PREFIX_RE = re.compile(

@@ -1336,6 +1336,294 @@ class MemoryOS:
             self._rebuild_hot_cache()
         return count
 
+    def delete(self, mem_id: str, *, agent_id: str = "user", reason: str = "user_deleted") -> bool:
+        """Soft-delete a memory node by closing its validity span and marking it ``stale``.
+
+        Removes the node from the active hot cache immediately while preserving
+        provenance edges and audit history for forensics.
+
+        Args:
+            mem_id: Identifier of the memory node to forget.
+            agent_id: Caller identifier recorded in the event log.
+            reason: Short audit reason logged with the deletion.
+
+        Returns:
+            ``True`` if the node existed and was deactivated, ``False`` otherwise.
+        """
+        with self._lock:
+            node = self.store.get_node(mem_id)
+            if node is None:
+                return False
+            clock = self.store.tick_clock(1.0)
+            node.state = LifecycleState.STALE
+            node.tau_end = clock
+            node.tau_upd = clock
+            with self.store.transaction():
+                self.store.upsert_node(node)
+            self._cache_sync_node(node, clock)
+            self.store.log_event(clock, "DELETE", agent_id, node.scope, f"{reason}: {mem_id}")
+            return True
+
+    def list_nodes(
+        self,
+        *,
+        scope: str | None = None,
+        state: LifecycleState | str | None = None,
+        category: str | None = None,
+        layer: int | None = 0,
+        limit: int = 100,
+    ) -> list[MemoryNode]:
+        """List stored memory nodes with optional scope, lifecycle, category, and layer filters.
+
+        Args:
+            scope: Optional scope filter (matches compatible global/scoped entries).
+            state: Optional :class:`LifecycleState` or string value (e.g. ``"active"``).
+            category: Optional category filter (case-insensitive).
+            layer: Graph layer to inspect (default ``0`` for atomic facts, ``None`` for all).
+            limit: Maximum number of nodes returned, newest updated first.
+
+        Returns:
+            Matching :class:`MemoryNode` objects ordered by ``(tau_upd DESC, id ASC)``.
+        """
+        st_enum: LifecycleState | None = None
+        if state is not None:
+            st_enum = state if isinstance(state, LifecycleState) else LifecycleState(str(state).lower())
+        norm_scope = normalize_scope(scope) if scope is not None else None
+        cat_low = category.strip().lower() if category else None
+        nodes = self.store.all_nodes(layer=layer, state=st_enum)
+        out: list[MemoryNode] = []
+        for n in nodes:
+            if norm_scope is not None and not scopes_compatible(n.scope, norm_scope, strict=self.cfg.strict_scope):
+                continue
+            if cat_low is not None and n.category.lower() != cat_low:
+                continue
+            out.append(n)
+        out.sort(key=lambda x: (-x.tau_upd, x.id))
+        return out[: max(0, limit)]
+
+    def export_snapshot(self, *, scope: str | None = None, include_archived: bool = False) -> dict[str, Any]:
+        """Export a portable JSON-serializable snapshot of memories and edges.
+
+        Args:
+            scope: Optional scope restriction (``None`` exports every scope).
+            include_archived: Include ``archived`` cold-compacted nodes if ``True``.
+
+        Returns:
+            Versioned snapshot dictionary ready for :func:`json.dumps` or :meth:`import_snapshot`.
+        """
+        norm_scope = normalize_scope(scope) if scope is not None else None
+        nodes = self.store.all_nodes(layer=0)
+        exported_nodes: list[dict[str, Any]] = []
+        exported_ids: set[str] = set()
+        for n in nodes:
+            if not include_archived and n.state == LifecycleState.ARCHIVED:
+                continue
+            if norm_scope is not None and not scopes_compatible(n.scope, norm_scope, strict=True):
+                continue
+            exported_nodes.append(n.to_public_dict(include_embedding=False))
+            exported_ids.add(n.id)
+        exported_edges = [
+            {
+                "src": e.src,
+                "dst": e.dst,
+                "edge_type": e.edge_type.value,
+                "weight": round(e.weight, 6),
+                "last_tau": e.last_tau,
+                "meta": dict(e.meta),
+            }
+            for e in self.store.all_edges()
+            if e.src in exported_ids and e.dst in exported_ids
+        ]
+        return {
+            "schema_version": "1.0",
+            "exported_at": _utc_now_iso(),
+            "logical_clock": self.store.get_clock(),
+            "embed_model_id": self.embedder.model_id,
+            "scope_filter": norm_scope,
+            "nodes": exported_nodes,
+            "edges": exported_edges,
+        }
+
+    def import_snapshot(
+        self,
+        snapshot: dict[str, Any],
+        *,
+        agent_id: str = "import",
+        block_on_secret: bool | None = None,
+    ) -> dict[str, int]:
+        """Import a portable snapshot produced by :meth:`export_snapshot`.
+
+        Re-embeds every imported proposition under the active :attr:`embedder`
+        and runs pre-ingest secret scanning before writing to SQLite.
+
+        Args:
+            snapshot: Snapshot dictionary containing ``nodes`` and optional ``edges``.
+            agent_id: Agent identifier recorded on imported nodes if absent.
+            block_on_secret: Override ``config.block_on_secret`` for this import.
+
+        Returns:
+            Counts dict ``{"imported": n, "skipped": m, "blocked": b}``.
+        """
+        raw_nodes = snapshot.get("nodes")
+        if not isinstance(raw_nodes, list):
+            raise ValueError("snapshot must contain a 'nodes' list")
+        do_block = self.cfg.block_on_secret if block_on_secret is None else block_on_secret
+        imported = 0
+        skipped = 0
+        blocked = 0
+        with self._lock:
+            clock = self.store.get_clock()
+            with self.store.transaction():
+                for item in raw_nodes:
+                    if not isinstance(item, dict) or not isinstance(item.get("pi"), str):
+                        skipped += 1
+                        continue
+                    pi = item["pi"].strip()
+                    if not pi:
+                        skipped += 1
+                        continue
+                    if self.cfg.strict_secret_redact:
+                        scan = scan_and_redact(pi)
+                        if scan.has_blocked and do_block:
+                            blocked += 1
+                            continue
+                        pi = scan.sanitized
+                    nid = str(item.get("id") or make_memory_id(pi, normalize_scope(str(item.get("scope", "global"))), clock))
+                    scope = normalize_scope(str(item.get("scope", "global")))
+                    ev = item.get("evidence") or {}
+                    val = item.get("validity") or {}
+                    alpha = float(ev.get("alpha", self.cfg.alpha_0))
+                    beta = float(ev.get("beta", self.cfg.beta_0))
+                    st_raw = str(item.get("state", LifecycleState.ACTIVE.value))
+                    tier_raw = str(item.get("source_tier", SourceTier.EXPLICIT.value))
+                    node = MemoryNode(
+                        id=nid,
+                        pi=pi,
+                        tau_obs=float(item.get("tau_obs", clock)),
+                        obs_iso=str(item.get("obs_iso", _utc_now_iso())),
+                        tau_start=float(val.get("tau_start", clock)),
+                        tau_end=float(val["tau_end"]) if val.get("tau_end") is not None else None,
+                        tau_upd=float(item.get("tau_upd", clock)),
+                        category=normalize_category(str(item.get("category", "Project"))),
+                        layer=int(item.get("layer", 0)),
+                        scope=scope,
+                        slot_key=item.get("slot_key"),
+                        state=LifecycleState(st_raw),
+                        source_tier=SourceTier(tier_raw),
+                        alpha=alpha,
+                        beta=beta,
+                        confidence=beta_confidence(alpha, beta),
+                        importance=float(item.get("importance", 0.85)),
+                        freq_count=int(item.get("freq_count", 1)),
+                        salience=float(item.get("salience", 0.85)),
+                        token_cost=max(1, int(item.get("token_cost", self.tokens.count(pi)))),
+                        t_create=str(item.get("t_create", f"import:{nid}")),
+                        agent_id=str(item.get("agent_id", agent_id)),
+                        provenance=list(item.get("provenance") or []),
+                        derived_from=list(item.get("derived_from") or []),
+                        replaces_prev_id=item.get("replaces_prev_id"),
+                        prev_tau_end=item.get("prev_tau_end"),
+                        archived_children=int(item.get("archived_children", 0)),
+                        embedding=l2_normalize(self.embedder.embed_doc(pi)),
+                    )
+                    self.store.upsert_node(node)
+                    clock = max(clock, node.tau_upd)
+                    imported += 1
+
+                raw_edges = snapshot.get("edges") or []
+                for e in raw_edges:
+                    if not isinstance(e, dict) or "src" not in e or "dst" not in e:
+                        continue
+                    try:
+                        etype = EdgeType(str(e.get("edge_type", EdgeType.SIMILAR_TO.value)))
+                    except ValueError:
+                        continue
+                    self.store.upsert_edge(
+                        Edge(
+                            src=str(e["src"]),
+                            dst=str(e["dst"]),
+                            edge_type=etype,
+                            weight=float(e.get("weight", 0.75)),
+                            last_tau=float(e.get("last_tau", clock)),
+                            meta=dict(e.get("meta") or {}),
+                        )
+                    )
+            self._rebuild_hot_cache()
+        return {"imported": imported, "skipped": skipped, "blocked": blocked}
+
+    def explain_recall(
+        self,
+        query: str,
+        *,
+        scope: str = "global",
+        budget: int | None = None,
+        tau_now: float | None = None,
+        top_k: int = 10,
+    ) -> dict[str, Any]:
+        """Return a non-mutating diagnostic explain plan for how ``recall()`` evaluates ``query``.
+
+        Args:
+            query: Natural-language query to inspect.
+            scope: Namespace scope to evaluate against.
+            budget: Optional token budget override.
+            tau_now: Optional logical clock override.
+            top_k: Maximum scored candidates to include in the diagnostic output.
+
+        Returns:
+            Dictionary detailing CNE gate outcome, scope eligibility, token fill,
+            and per-candidate similarity, lexical overlap, confidence, and freshness scores.
+        """
+        norm_scope = normalize_scope(scope)
+        cap = self.cfg.token_budget if budget is None else max(0, budget)
+        clock = self.store.get_clock() if tau_now is None else tau_now
+        with self._lock:
+            known = set(self._known_terms)
+            eligible = [
+                (mid, vec)
+                for mid, vec in self._hot_vecs.items()
+                if scopes_compatible(self._hot_meta[mid][0], norm_scope, strict=self.cfg.strict_scope)
+            ]
+        need, cne_conf = self.cne.needs_memory(query, known)
+        q_vec = l2_normalize(self.embedder.embed_query(query))
+        q_toks = {t for t in query.lower().replace("/", " ").replace(".", " ").split() if len(t) >= 3}
+
+        candidates: list[dict[str, Any]] = []
+        nodes_map = self.store.get_nodes_batch([mid for mid, _ in eligible])
+        for mid, vec in eligible:
+            node = nodes_map.get(mid)
+            if node is None:
+                continue
+            sim = max(0.0, cosine_unit(q_vec, vec))
+            n_toks = {t for t in node.pi.lower().replace("/", " ").replace(".", " ").split() if len(t) >= 3}
+            lex = (len(q_toks & n_toks) / max(1, len(q_toks))) if q_toks else 0.0
+            fresh = freshness_factor(max(0.0, clock - node.tau_upd), self.cfg.lambda_fresh)
+            candidates.append(
+                {
+                    "id": node.id,
+                    "pi": node.pi,
+                    "scope": node.scope,
+                    "category": node.category,
+                    "cosine": round(sim, 4),
+                    "lexical_overlap": round(lex, 4),
+                    "blended_score": round(0.75 * sim + 0.25 * lex, 4),
+                    "confidence": round(node.confidence, 4),
+                    "freshness": round(fresh, 4),
+                    "token_cost": node.token_cost,
+                    "eligible_seed": sim >= self.cfg.min_seed_sim,
+                }
+            )
+        candidates.sort(key=lambda c: (-c["blended_score"], -c["confidence"], c["id"]))
+        return {
+            "query": query,
+            "scope": norm_scope,
+            "budget": cap,
+            "logical_clock": clock,
+            "cne_needs_memory": need,
+            "cne_confidence": round(cne_conf, 4),
+            "eligible_count": len(eligible),
+            "candidates": candidates[: max(1, top_k)],
+        }
+
     def verify_archive(self) -> tuple[bool, int, str]:
         """Verify SHA-256 hash-chain integrity across ``archive.jsonl``."""
         return self.store.verify_cold_archive()
