@@ -1,7 +1,7 @@
 """Zero-dependency MCP (Model Context Protocol) JSON-RPC 2.0 stdio server.
 
-Allows Claude Desktop, Cursor, Google Antigravity, OpenCode, VS Code, or any
-MCP-compatible client to share one self-evolving ChronoHMG brain across tools.
+Allows Claude Desktop, Cursor, Google Antigravity, OpenCode, Codex, VS Code, or
+any MCP-compatible client to share one self-evolving ChronoHMG brain across tools.
 Supports both **HTTP daemon proxy mode** (talking to a running ``chronohmgd serve``
 so dashboard metrics update live) and **embedded SQLite WAL mode**.
 """
@@ -13,6 +13,7 @@ import json
 import logging
 import math
 import sys
+import time
 from typing import Any, TextIO
 import urllib.error
 import urllib.parse
@@ -21,6 +22,8 @@ import urllib.request
 from .. import __version__
 from ..models import ChronoHMGError, SecretDetectedError
 from ..mos import MemoryOS
+from .scope import detect_repo_scope, sanitize_scope
+from .tracker import AgentActivityTracker, derive_checkpoint_path
 
 logger = logging.getLogger("chronohmg.mcp")
 
@@ -120,6 +123,41 @@ _TOOLS: list[dict[str, Any]] = [
         "description": "Return hot/cold tier counts, scope summary, CNE bypass rate, and budget efficiency stats.",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "memory_handoff_save",
+        "description": (
+            "Save a secret-scanned cross-agent handoff checkpoint for the current repo scope "
+            "and ingest the task summary into ChronoHMG so the next coding agent can resume seamlessly."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "task": {"type": "string", "description": "Short active task title."},
+                "summary": {"type": "string", "description": "Concise current state and key decisions."},
+                "next_steps": {"type": "array", "items": {"type": "string"}, "default": []},
+                "files_touched": {"type": "array", "items": {"type": "string"}, "default": []},
+                "blockers": {"type": "array", "items": {"type": "string"}, "default": []},
+                "scope": {"type": "string", "description": "Optional repo scope override."},
+                "agent_id": {"type": "string", "description": "Optional source agent identifier."},
+            },
+            "required": ["task", "summary"],
+        },
+    },
+    {
+        "name": "memory_handoff_resume",
+        "description": (
+            "Fetch a compact token-budgeted Markdown handoff brief containing the latest checkpoint "
+            "and active high-confidence ChronoHMG rules for resuming work in another coding agent."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "scope": {"type": "string", "description": "Optional repo scope override."},
+                "budget": {"type": "integer", "default": 480, "description": "Hard token budget ceiling."},
+                "next_agent": {"type": "string", "description": "Agent name taking over the task."},
+            },
+        },
+    },
 ]
 
 _RESOURCES: list[dict[str, Any]] = [
@@ -135,26 +173,46 @@ _RESOURCES: list[dict[str, Any]] = [
         "description": "Active ScopedFork namespaces and per-state L=0 memory counts.",
         "mimeType": "application/json",
     },
+    {
+        "uri": "chronohmg://handoff",
+        "name": "ChronoHMG Handoff",
+        "description": "Latest cross-agent handoff brief and active rules for the current repository scope.",
+        "mimeType": "application/json",
+    },
 ]
 
 
 class _HTTPBackend:
     """Minimal stdlib HTTP client forwarding MCP tool calls to a running ``chronohmgd serve``."""
 
-    def __init__(self, base_url: str, auth_token: str | None = None, timeout: float = 15.0) -> None:
+    def __init__(
+        self,
+        base_url: str,
+        auth_token: str | None = None,
+        agent_id: str | None = None,
+        timeout: float = 15.0,
+    ) -> None:
         self.base_url = base_url.rstrip("/")
         self.auth_token = auth_token
+        self.agent_id = agent_id
         self.timeout = timeout
 
-    def _headers(self) -> dict[str, str]:
+    def _headers(self, *, agent_id: str | None = None) -> dict[str, str]:
         h = {"Content-Type": "application/json"}
         if self.auth_token:
             h["Authorization"] = f"Bearer {self.auth_token}"
+        eff_agent = agent_id or self.agent_id
+        if eff_agent:
+            h["X-ChronoHMG-Agent"] = eff_agent
         return h
 
-    def get(self, path: str) -> dict[str, Any]:
+    def get(self, path: str, *, agent_id: str | None = None) -> dict[str, Any]:
         """Perform an authenticated GET request and decode JSON."""
-        req = urllib.request.Request(f"{self.base_url}{path}", headers=self._headers(), method="GET")
+        req = urllib.request.Request(
+            f"{self.base_url}{path}",
+            headers=self._headers(agent_id=agent_id),
+            method="GET",
+        )
         try:
             with urllib.request.urlopen(req, timeout=self.timeout) as resp:
                 parsed = json.loads(resp.read().decode("utf-8"))
@@ -167,10 +225,15 @@ class _HTTPBackend:
         except (urllib.error.URLError, OSError, json.JSONDecodeError) as exc:
             raise ChronoHMGError(f"Daemon unreachable at {self.base_url}: {exc}") from exc
 
-    def post(self, path: str, payload: dict[str, Any]) -> dict[str, Any]:
+    def post(self, path: str, payload: dict[str, Any], *, agent_id: str | None = None) -> dict[str, Any]:
         """Perform an authenticated POST JSON request and decode JSON."""
         data = json.dumps(payload, allow_nan=False).encode("utf-8")
-        req = urllib.request.Request(f"{self.base_url}{path}", data=data, headers=self._headers(), method="POST")
+        req = urllib.request.Request(
+            f"{self.base_url}{path}",
+            data=data,
+            headers=self._headers(agent_id=agent_id),
+            method="POST",
+        )
         try:
             with urllib.request.urlopen(req, timeout=self.timeout) as resp:
                 parsed = json.loads(resp.read().decode("utf-8"))
@@ -197,6 +260,14 @@ def daemon_is_alive(base_url: str, timeout: float = 0.8) -> bool:
         return False
 
 
+def _parse_str_list(raw: Any, field_name: str) -> list[str]:
+    if raw is None:
+        return []
+    if not isinstance(raw, list) or not all(isinstance(x, str) for x in raw):
+        raise ValueError(f"'{field_name}' must be a list of strings")
+    return list(raw)
+
+
 class MCPServer:
     """Line-delimited JSON-RPC 2.0 MCP server backed by either HTTP daemon or embedded :class:`MemoryOS`."""
 
@@ -207,12 +278,35 @@ class MCPServer:
         daemon_url: str | None = None,
         auth_token: str | None = None,
         default_scope: str = "global",
+        agent_id: str | None = None,
+        repo_cwd: str | None = None,
+        auto_scope: bool = True,
+        tracker: AgentActivityTracker | None = None,
     ) -> None:
         if mem is None and daemon_url is None:
             raise ValueError("MCPServer requires either 'mem' or 'daemon_url'.")
         self.mem = mem
-        self.http = _HTTPBackend(daemon_url, auth_token=auth_token) if daemon_url else None
-        self.default_scope = default_scope
+        self.agent_id = agent_id.strip() if isinstance(agent_id, str) and agent_id.strip() else "mcp"
+        self.repo_cwd = repo_cwd
+        self.auto_scope = auto_scope
+        self.http = (
+            _HTTPBackend(daemon_url, auth_token=auth_token, agent_id=self.agent_id)
+            if daemon_url
+            else None
+        )
+        raw_scope = sanitize_scope(default_scope)
+        if raw_scope == "global" and auto_scope:
+            self.default_scope = detect_repo_scope(repo_cwd, default="global")
+        else:
+            self.default_scope = raw_scope
+        if tracker is not None:
+            self.tracker = tracker
+        elif mem is not None:
+            self.tracker = AgentActivityTracker(
+                checkpoint_path=derive_checkpoint_path(mem.store.db_path)
+            )
+        else:
+            self.tracker = AgentActivityTracker()
 
     def _call_tool(self, name: str, args: dict[str, Any]) -> tuple[dict[str, Any], bool]:
         """Dispatch a tool call. Returns ``(result_dict, is_error)``."""
@@ -227,15 +321,17 @@ class MCPServer:
                     budget_val = int(raw_budget)
                     if budget_val < 0:
                         return {"error": "'budget' must be >= 0"}, True
+                scope = sanitize_scope(str(args.get("scope", self.default_scope)))
                 payload = {
                     "query": str(args["query"]),
-                    "scope": str(args.get("scope", self.default_scope)),
+                    "scope": scope,
                     "budget": budget_val,
                     "fmt": str(args.get("fmt", "markdown")),
                     "force_retrieve": bool(args.get("force_retrieve", False)),
+                    "agent_id": self.agent_id,
                 }
                 if self.http:
-                    data = self.http.post("/v1/recall", payload)
+                    data = self.http.post("/v1/recall", payload, agent_id=self.agent_id)
                 else:
                     assert self.mem is not None
                     res = self.mem.recall(
@@ -245,27 +341,48 @@ class MCPServer:
                         fmt=payload["fmt"],
                         force_retrieve=payload["force_retrieve"],
                     )
+                    self.tracker.record(
+                        agent_id=self.agent_id,
+                        op="recall",
+                        scope=payload["scope"],
+                        summary=payload["query"],
+                        tokens_used=res.tokens_used,
+                        bypassed=res.bypassed,
+                        latency_ms=res.latency_ms,
+                        ok=True,
+                    )
                     data = asdict(res)
                 return data, False
 
             if name == "memory_ingest":
+                eff_agent = str(args.get("agent_id", self.agent_id)).strip() or self.agent_id
+                scope = sanitize_scope(str(args.get("scope", self.default_scope)))
                 payload = {
                     "text": str(args["text"]),
-                    "scope": str(args.get("scope", self.default_scope)),
+                    "scope": scope,
                     "turn_id": args.get("turn_id"),
                     "source_tier": str(args.get("source_tier", "explicit")),
-                    "agent_id": str(args.get("agent_id", "mcp")),
+                    "agent_id": eff_agent,
                 }
                 if self.http:
-                    data = self.http.post("/v1/ingest", payload)
+                    data = self.http.post("/v1/ingest", payload, agent_id=eff_agent)
                 else:
                     assert self.mem is not None
+                    t0 = time.perf_counter()
                     res = self.mem.ingest(
                         payload["text"],
                         turn_id=payload["turn_id"],
                         scope=payload["scope"],
                         source_tier=payload["source_tier"],
                         agent_id=payload["agent_id"],
+                    )
+                    self.tracker.record(
+                        agent_id=eff_agent,
+                        op="ingest",
+                        scope=scope,
+                        summary=payload["text"],
+                        latency_ms=(time.perf_counter() - t0) * 1000.0,
+                        ok=True,
                     )
                     data = asdict(res)
                 return data, False
@@ -281,13 +398,17 @@ class MCPServer:
                     "mem_id": str(args["mem_id"]),
                     "direction": str(args["direction"]),
                     "weight": weight,
+                    "agent_id": self.agent_id,
                 }
                 if self.http:
-                    data = self.http.post("/v1/feedback", payload)
+                    data = self.http.post("/v1/feedback", payload, agent_id=self.agent_id)
                 else:
                     assert self.mem is not None
                     node = self.mem.record_feedback(
-                        payload["mem_id"], payload["direction"], weight=payload["weight"]
+                        payload["mem_id"],
+                        payload["direction"],
+                        weight=payload["weight"],
+                        agent_id=self.agent_id,
                     )
                     if node is None:
                         return {"error": f"memory not found: {payload['mem_id']}"}, True
@@ -297,7 +418,7 @@ class MCPServer:
             if name == "memory_blame":
                 mid = str(args["mem_id"])
                 if self.http:
-                    data = self.http.get(f"/v1/blame/{urllib.parse.quote(mid, safe='')}")
+                    data = self.http.get(f"/v1/blame/{urllib.parse.quote(mid, safe='')}", agent_id=self.agent_id)
                 else:
                     assert self.mem is not None
                     info = self.mem.blame(mid)
@@ -313,10 +434,10 @@ class MCPServer:
                 tau = float(raw_tau)
                 if not math.isfinite(tau):
                     return {"error": "'tau' must be a finite number"}, True
-                scope = str(args.get("scope", self.default_scope))
+                scope = sanitize_scope(str(args.get("scope", self.default_scope)))
                 if self.http:
                     qs = urllib.parse.urlencode({"tau": tau, "scope": scope})
-                    data = self.http.get(f"/v1/timetravel?{qs}")
+                    data = self.http.get(f"/v1/timetravel?{qs}", agent_id=self.agent_id)
                 else:
                     assert self.mem is not None
                     nodes = self.mem.snapshot_at(tau, scope=scope)
@@ -327,9 +448,10 @@ class MCPServer:
                 payload = {
                     "turn_id": str(args["turn_id"]),
                     "dry_run": bool(args.get("dry_run", True)),
+                    "agent_id": self.agent_id,
                 }
                 if self.http:
-                    data = self.http.post("/v1/rollback", payload)
+                    data = self.http.post("/v1/rollback", payload, agent_id=self.agent_id)
                 else:
                     assert self.mem is not None
                     rep = self.mem.rollback_tainted(payload["turn_id"], dry_run=payload["dry_run"])
@@ -338,10 +460,119 @@ class MCPServer:
 
             if name == "memory_stats":
                 if self.http:
-                    data = self.http.get("/v1/stats")
+                    data = self.http.get("/v1/stats", agent_id=self.agent_id)
                 else:
                     assert self.mem is not None
                     data = self.mem.stats()
+                return data, False
+
+            if name == "memory_handoff_save":
+                task = args.get("task")
+                summary = args.get("summary")
+                if not isinstance(task, str) or not isinstance(summary, str):
+                    return {"error": "'task' and 'summary' strings are required"}, True
+                next_steps = _parse_str_list(args.get("next_steps"), "next_steps")
+                files_touched = _parse_str_list(args.get("files_touched"), "files_touched")
+                blockers = _parse_str_list(args.get("blockers"), "blockers")
+                raw_scope = args.get("scope")
+                scope = sanitize_scope(raw_scope) if isinstance(raw_scope, str) and raw_scope.strip() else self.default_scope
+                raw_agent = args.get("agent_id")
+                eff_agent = raw_agent.strip() if isinstance(raw_agent, str) and raw_agent.strip() else self.agent_id
+                payload = {
+                    "task": task,
+                    "summary": summary,
+                    "next_steps": next_steps,
+                    "files_touched": files_touched,
+                    "blockers": blockers,
+                    "scope": scope,
+                    "agent_id": eff_agent,
+                }
+                if self.http:
+                    data = self.http.post("/v1/handoff", payload, agent_id=eff_agent)
+                else:
+                    assert self.mem is not None
+                    t0 = time.perf_counter()
+                    clock_before = float(self.mem.store.get_clock())
+                    cp = self.tracker.save_checkpoint(
+                        scope=scope,
+                        agent_id=eff_agent,
+                        task=task,
+                        summary=summary,
+                        next_steps=next_steps,
+                        files_touched=files_touched,
+                        blockers=blockers,
+                        logical_clock=clock_before,
+                        block_on_secret=True,
+                    )
+                    ingest_text = (
+                        f"{cp['task']}: {cp['summary']}"
+                        if (cp["task"] and cp["summary"])
+                        else (cp["summary"] or cp["task"])
+                    )
+                    ing_res = self.mem.ingest(
+                        ingest_text,
+                        scope=scope,
+                        agent_id=eff_agent,
+                        source_tier="explicit",
+                    )
+                    cp = self.tracker.save_checkpoint(
+                        scope=scope,
+                        agent_id=eff_agent,
+                        task=cp["task"],
+                        summary=cp["summary"],
+                        next_steps=cp["next_steps"],
+                        files_touched=cp["files_touched"],
+                        blockers=cp["blockers"],
+                        logical_clock=ing_res.tau,
+                        block_on_secret=True,
+                    )
+                    self.tracker.record(
+                        agent_id=eff_agent,
+                        op="handoff_save",
+                        scope=scope,
+                        summary=f"{cp['task']} | {cp['summary']}" if cp["task"] else cp["summary"],
+                        latency_ms=(time.perf_counter() - t0) * 1000.0,
+                        ok=True,
+                    )
+                    data = {"ok": True, "checkpoint": cp, "ingest": asdict(ing_res)}
+                return data, False
+
+            if name == "memory_handoff_resume":
+                raw_budget = args.get("budget", 480)
+                if raw_budget is None:
+                    budget_val = 480
+                elif isinstance(raw_budget, bool):
+                    return {"error": "'budget' must be an integer >= 0"}, True
+                else:
+                    budget_val = int(raw_budget)
+                    if budget_val < 0:
+                        return {"error": "'budget' must be >= 0"}, True
+                raw_scope = args.get("scope")
+                scope = sanitize_scope(raw_scope) if isinstance(raw_scope, str) and raw_scope.strip() else self.default_scope
+                raw_next = args.get("next_agent")
+                next_agent = raw_next.strip() if isinstance(raw_next, str) and raw_next.strip() else self.agent_id
+                if self.http:
+                    qs = urllib.parse.urlencode({"scope": scope, "budget": budget_val, "next_agent": next_agent})
+                    data = self.http.get(f"/v1/handoff?{qs}", agent_id=next_agent)
+                else:
+                    assert self.mem is not None
+                    t0 = time.perf_counter()
+                    data = self.tracker.build_handoff_packet(
+                        self.mem,
+                        scope,
+                        budget=budget_val,
+                        next_agent=next_agent,
+                    )
+                    has_cp = "yes" if data["checkpoint"] is not None else "no"
+                    self.tracker.record(
+                        agent_id=next_agent,
+                        op="handoff_resume",
+                        scope=scope,
+                        summary=f"resume rules={data['rules_count']} checkpoint={has_cp}",
+                        tokens_used=data["tokens_used"],
+                        latency_ms=(time.perf_counter() - t0) * 1000.0,
+                        ok=True,
+                    )
                 return data, False
 
             return {"error": f"unknown tool: {name}"}, True
@@ -353,14 +584,25 @@ class MCPServer:
     def _read_resource(self, uri: str) -> tuple[dict[str, Any] | None, str | None]:
         if uri == "chronohmg://stats":
             if self.http:
-                return self.http.get("/v1/stats"), None
+                return self.http.get("/v1/stats", agent_id=self.agent_id), None
             assert self.mem is not None
             return self.mem.stats(), None
         if uri == "chronohmg://scopes":
             if self.http:
-                return self.http.get("/v1/scopes"), None
+                return self.http.get("/v1/scopes", agent_id=self.agent_id), None
             assert self.mem is not None
             return {"scopes": self.mem.store.list_scopes()}, None
+        if uri == "chronohmg://handoff":
+            if self.http:
+                qs = urllib.parse.urlencode({"scope": self.default_scope, "track": "0"})
+                return self.http.get(f"/v1/handoff?{qs}", agent_id=self.agent_id), None
+            assert self.mem is not None
+            return self.tracker.build_handoff_packet(
+                self.mem,
+                self.default_scope,
+                budget=480,
+                next_agent=self.agent_id,
+            ), None
         return None, f"unknown resource URI: {uri}"
 
     def handle_message(self, msg: dict[str, Any]) -> dict[str, Any] | None:
@@ -410,7 +652,12 @@ class MCPServer:
                     "error": {"code": -32602, "message": "tool 'arguments' must be an object"},
                 }
             data, is_err = self._call_tool(name, raw_args)
-            text_out = data.get("context") if (not is_err and name == "memory_recall" and data.get("context")) else json.dumps(data, indent=2)
+            if not is_err and name == "memory_recall" and data.get("context"):
+                text_out = data["context"]
+            elif not is_err and name == "memory_handoff_resume" and data.get("prompt"):
+                text_out = data["prompt"]
+            else:
+                text_out = json.dumps(data, indent=2)
             return {
                 "jsonrpc": "2.0",
                 "id": req_id,

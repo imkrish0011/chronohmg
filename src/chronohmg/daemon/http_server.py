@@ -10,6 +10,7 @@ import json
 import logging
 import math
 import os
+from pathlib import Path
 import threading
 import time
 from typing import Any
@@ -20,12 +21,29 @@ from ..config import ChronoConfig
 from ..models import ChronoHMGError, SecretDetectedError
 from ..mos import MemoryOS
 from .config import DaemonConfig
+from .scope import sanitize_scope
+from .tracker import AgentActivityTracker, db_footprint, derive_checkpoint_path
 
 logger = logging.getLogger("chronohmg.daemon")
 
+_UI_CSP = (
+    "default-src 'self' 'unsafe-inline'; "
+    "connect-src 'self'; "
+    "img-src 'self' data:; "
+    "base-uri 'none'; "
+    "frame-ancestors 'none';"
+)
+_FALLBACK_UI_HTML = (
+    "<!doctype html><html lang='en'><head><meta charset='utf-8'>"
+    "<title>chronohmgd</title></head>"
+    "<body style='font-family:system-ui,sans-serif;background:#0B0B0B;color:#EDEBE4;padding:2rem'>"
+    "<h1>chronohmgd</h1><p>Web UI module is not available yet.</p>"
+    "</body></html>"
+)
+
 
 class DaemonRuntime:
-    """Owns the shared :class:`MemoryOS` kernel, uptime tracking, and optional compaction loop."""
+    """Owns the shared :class:`MemoryOS` kernel, activity tracker, uptime counter, and compaction loop."""
 
     def __init__(self, daemon_cfg: DaemonConfig, mem: MemoryOS | None = None) -> None:
         daemon_cfg.validate()
@@ -45,6 +63,11 @@ class DaemonRuntime:
                 cold_log=daemon_cfg.resolved_cold_log(),
                 config=chrono_cfg,
             )
+        self.checkpoint_path: Path | None = derive_checkpoint_path(self.mem.store.db_path)
+        self.tracker = AgentActivityTracker(
+            max_events=daemon_cfg.max_handoff_events,
+            checkpoint_path=self.checkpoint_path,
+        )
         self._req_lock = threading.Lock()
         self._http_requests = 0
         self._http_errors = 0
@@ -79,12 +102,21 @@ class DaemonRuntime:
         """Return daemon uptime in seconds."""
         return max(0.0, time.monotonic() - self.started_at)
 
+    def footprint_payload(self) -> dict[str, int]:
+        """Return disk footprint byte metrics for SQLite DB, WAL, cold archive, and checkpoints."""
+        return db_footprint(
+            self.mem.store.db_path,
+            self.mem.store.cold_log,
+            self.checkpoint_path,
+        )
+
     def stats_payload(self) -> dict[str, Any]:
-        """Build the full JSON snapshot consumed by ``/v1/stats`` and ``chronohmgd top``."""
+        """Build the full JSON snapshot consumed by ``/v1/stats``, ``/ui``, and ``chronohmgd top``."""
         with self._req_lock:
             reqs = self._http_requests
             errs = self._http_errors
         base = self.mem.stats()
+        agents = self.tracker.list_agents()
         base["daemon"] = {
             "version": __version__,
             "host": self.cfg.host,
@@ -96,7 +128,10 @@ class DaemonRuntime:
             "auth_enabled": bool(self.cfg.auth_token),
             "rate_limit_writes_per_min": self.cfg.rate_limit_writes_per_min,
             "token_budget_default": self.mem.cfg.token_budget,
+            "auto_scope": self.cfg.auto_scope,
         }
+        base["footprint"] = self.footprint_payload()
+        base["connected_agents_count"] = len(agents)
         base["recent_events"] = self.mem.store.recent_events(limit=12)
         return base
 
@@ -125,6 +160,27 @@ def _reject_json_constant(val: str) -> Any:
     raise ValueError(f"non-finite JSON constant not allowed: {val}")
 
 
+def _parse_non_neg_int(raw: Any, field_name: str, default: int | None = None) -> int | None:
+    if raw is None:
+        return default
+    if isinstance(raw, bool):
+        raise ValueError(f"'{field_name}' must be an integer >= 0")
+    if isinstance(raw, float) and not math.isfinite(raw):
+        raise ValueError(f"'{field_name}' must be a finite integer >= 0")
+    val = int(raw)
+    if val < 0:
+        raise ValueError(f"'{field_name}' must be >= 0")
+    return val
+
+
+def _validate_str_list(raw: Any, field_name: str) -> list[str]:
+    if raw is None:
+        return []
+    if not isinstance(raw, list) or not all(isinstance(x, str) for x in raw):
+        raise ValueError(f"'{field_name}' must be a list of strings")
+    return list(raw)
+
+
 class _ChronoHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -137,6 +193,24 @@ class _ChronoHandler(BaseHTTPRequestHandler):
         """Return the shared :class:`DaemonRuntime` attached to the HTTP server."""
         return self.server.runtime  # type: ignore[attr-defined]
 
+    def _resolve_agent_id(
+        self,
+        body: dict[str, Any] | None = None,
+        *,
+        query_val: str | None = None,
+        default: str = "http",
+    ) -> str:
+        if body is not None:
+            raw = body.get("agent_id")
+            if isinstance(raw, str) and raw.strip():
+                return raw.strip()
+        if query_val and query_val.strip():
+            return query_val.strip()
+        hdr = self.headers.get("X-ChronoHMG-Agent", "").strip()
+        if hdr:
+            return hdr
+        return default
+
     def _send_json(self, status: int, payload: dict[str, Any], *, close_connection: bool = False) -> None:
         body = json.dumps(payload, ensure_ascii=False, allow_nan=False).encode("utf-8")
         self.send_response(status)
@@ -147,6 +221,21 @@ class _ChronoHandler(BaseHTTPRequestHandler):
         if close_connection:
             self.send_header("Connection", "close")
             self.close_connection = True
+        self.end_headers()
+        try:
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            self.close_connection = True
+        self.runtime.record_request(is_error=(status >= 400))
+
+    def _send_html(self, status: int, html: str) -> None:
+        body = html.encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Content-Security-Policy", _UI_CSP)
+        self.send_header("Cache-Control", "no-store")
         self.end_headers()
         try:
             self.wfile.write(body)
@@ -243,8 +332,40 @@ class _ChronoHandler(BaseHTTPRequestHandler):
         logger.exception("unhandled daemon request error")
         self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "internal server error"})
 
+    def _render_ui_html(self) -> str:
+        try:
+            from .web_ui import render_brain_ui
+        except ImportError:
+            return _FALLBACK_UI_HTML
+        return render_brain_ui(version=__version__)
+
+    def _run_sync(
+        self,
+        repo_dir: str,
+        *,
+        scope: str | None,
+        budget: int,
+        dry_run: bool = False,
+        targets: tuple[str, ...] | list[str] | None = None,
+    ) -> dict[str, Any]:
+        target_path = Path(repo_dir).expanduser()
+        if not target_path.exists() or not target_path.is_dir():
+            raise ValueError(f"'repo_dir' must be an existing directory: {repo_dir}")
+        from .sync import sync_repo_files
+
+        kwargs: dict[str, Any] = {
+            "tracker": self.runtime.tracker,
+            "repo_dir": target_path,
+            "scope": scope,
+            "budget": budget,
+            "dry_run": dry_run,
+        }
+        if targets is not None:
+            kwargs["targets"] = tuple(targets)
+        return sync_repo_files(self.runtime.mem, **kwargs)
+
     def do_GET(self) -> None:  # noqa: N802
-        """Handle read-only daemon endpoints (``/health``, ``/v1/stats``, ``/v1/scopes``, etc.)."""
+        """Handle read-only daemon endpoints (``/``, ``/ui``, ``/health``, ``/v1/*``)."""
         parsed = urlparse(self.path)
         path = parsed.path
         qs = parse_qs(parsed.query)
@@ -261,6 +382,10 @@ class _ChronoHandler(BaseHTTPRequestHandler):
             )
             return
 
+        if path in ("/", "/ui"):
+            self._send_html(HTTPStatus.OK, self._render_ui_html())
+            return
+
         if not self._authorized():
             self._send_json(HTTPStatus.UNAUTHORIZED, {"error": "missing or invalid bearer token"})
             return
@@ -270,16 +395,66 @@ class _ChronoHandler(BaseHTTPRequestHandler):
                 self._send_json(HTTPStatus.OK, self.runtime.stats_payload())
                 return
 
+            if path == "/v1/agents":
+                self._send_json(
+                    HTTPStatus.OK,
+                    {
+                        "agents": self.runtime.tracker.list_agents(),
+                        "footprint": self.runtime.footprint_payload(),
+                    },
+                )
+                return
+
             if path == "/v1/scopes":
                 self._send_json(HTTPStatus.OK, {"scopes": self.runtime.mem.store.list_scopes()})
                 return
 
             if path == "/v1/events":
                 try:
-                    limit = max(1, min(200, int(qs.get("limit", ["25"])[0])))
+                    limit = max(1, min(self.runtime.tracker.max_events, int(qs.get("limit", ["50"])[0])))
                 except ValueError:
-                    limit = 25
-                self._send_json(HTTPStatus.OK, {"events": self.runtime.mem.store.recent_events(limit=limit)})
+                    limit = 50
+                scope_filter = qs.get("scope", [None])[0]
+                agent_filter = qs.get("agent_id", [None])[0]
+                events = self.runtime.tracker.recent_events(
+                    limit=limit,
+                    scope=scope_filter,
+                    agent_id=agent_filter,
+                )
+                if not events and scope_filter is None and agent_filter is None:
+                    events = self.runtime.mem.store.recent_events(limit=limit)
+                self._send_json(HTTPStatus.OK, {"events": events})
+                return
+
+            if path == "/v1/handoff":
+                t0 = time.perf_counter()
+                raw_scope = qs.get("scope", [self.runtime.cfg.default_scope])[0]
+                scope = sanitize_scope(raw_scope)
+                budget_val = _parse_non_neg_int(qs.get("budget", [None])[0], "budget", default=480)
+                assert budget_val is not None
+                next_agent = self._resolve_agent_id(
+                    query_val=qs.get("next_agent", [None])[0],
+                    default="next-agent",
+                )
+                pkt = self.runtime.tracker.build_handoff_packet(
+                    self.runtime.mem,
+                    scope,
+                    budget=budget_val,
+                    next_agent=next_agent,
+                )
+                track_flag = qs.get("track", ["1"])[0].strip().lower()
+                if track_flag not in ("0", "false", "no"):
+                    has_cp = "yes" if pkt["checkpoint"] is not None else "no"
+                    self.runtime.tracker.record(
+                        agent_id=next_agent,
+                        op="handoff_resume",
+                        scope=scope,
+                        summary=f"resume rules={pkt['rules_count']} checkpoint={has_cp}",
+                        tokens_used=pkt["tokens_used"],
+                        latency_ms=(time.perf_counter() - t0) * 1000.0,
+                        ok=True,
+                    )
+                self._send_json(HTTPStatus.OK, pkt)
                 return
 
             if path.startswith("/v1/blame/"):
@@ -299,7 +474,7 @@ class _ChronoHandler(BaseHTTPRequestHandler):
                 if not math.isfinite(tau):
                     self._send_json(HTTPStatus.BAD_REQUEST, {"error": "'tau' must be a finite number"})
                     return
-                scope = qs.get("scope", [self.runtime.cfg.default_scope])[0]
+                scope = sanitize_scope(qs.get("scope", [self.runtime.cfg.default_scope])[0])
                 nodes = self.runtime.mem.snapshot_at(tau, scope=scope)
                 self._send_json(
                     HTTPStatus.OK,
@@ -317,7 +492,7 @@ class _ChronoHandler(BaseHTTPRequestHandler):
             self._dispatch_error(exc)
 
     def do_POST(self) -> None:  # noqa: N802
-        """Handle authenticated JSON POST endpoints (ingest, recall, feedback, replace, rollback, compact)."""
+        """Handle authenticated JSON POST endpoints (ingest, recall, feedback, replace, rollback, compact, handoff, sync)."""
         if not self._authorized():
             # Close connection so an unread POST body cannot desync HTTP/1.1 keep-alive.
             self._send_json(
@@ -335,6 +510,9 @@ class _ChronoHandler(BaseHTTPRequestHandler):
 
         path = urlparse(self.path).path
         mem = self.runtime.mem
+        t0 = time.perf_counter()
+        agent_id = self._resolve_agent_id(body, default="http")
+        scope_for_err = sanitize_scope(str(body.get("scope", self.runtime.cfg.default_scope)))
         try:
             if path == "/v1/ingest":
                 text = body.get("text")
@@ -349,13 +527,24 @@ class _ChronoHandler(BaseHTTPRequestHandler):
                 if hint_slot is not None and not isinstance(hint_slot, str):
                     self._send_json(HTTPStatus.BAD_REQUEST, {"error": "'hint_slot' must be a string or null"})
                     return
+                scope = sanitize_scope(str(body.get("scope", self.runtime.cfg.default_scope)))
+                scope_for_err = scope
                 res = mem.ingest(
                     text,
                     turn_id=turn_id,
-                    scope=str(body.get("scope", self.runtime.cfg.default_scope)),
-                    agent_id=str(body.get("agent_id", "http")),
+                    scope=scope,
+                    agent_id=agent_id,
                     source_tier=str(body.get("source_tier", "explicit")),
                     hint_slot=hint_slot,
+                )
+                status_tag = res.actions[0].status if res.actions else "noop"
+                self.runtime.tracker.record(
+                    agent_id=agent_id,
+                    op="ingest",
+                    scope=scope,
+                    summary=f"{status_tag}: {text}",
+                    latency_ms=(time.perf_counter() - t0) * 1000.0,
+                    ok=True,
                 )
                 self._send_json(HTTPStatus.OK, asdict(res))
                 return
@@ -365,23 +554,25 @@ class _ChronoHandler(BaseHTTPRequestHandler):
                 if not isinstance(query, str):
                     self._send_json(HTTPStatus.BAD_REQUEST, {"error": "'query' string is required"})
                     return
-                raw_budget = body.get("budget")
-                if raw_budget is None:
-                    budget_val: int | None = None
-                elif isinstance(raw_budget, bool):
-                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": "'budget' must be an integer >= 0"})
-                    return
-                else:
-                    budget_val = int(raw_budget)
-                    if budget_val < 0:
-                        self._send_json(HTTPStatus.BAD_REQUEST, {"error": "'budget' must be >= 0"})
-                        return
+                budget_val = _parse_non_neg_int(body.get("budget"), "budget", default=None)
+                scope = sanitize_scope(str(body.get("scope", self.runtime.cfg.default_scope)))
+                scope_for_err = scope
                 res = mem.recall(
                     query,
-                    scope=str(body.get("scope", self.runtime.cfg.default_scope)),
+                    scope=scope,
                     budget=budget_val,
                     fmt=str(body.get("fmt", "markdown")),
                     force_retrieve=bool(body.get("force_retrieve", False)),
+                )
+                self.runtime.tracker.record(
+                    agent_id=agent_id,
+                    op="recall",
+                    scope=scope,
+                    summary=query,
+                    tokens_used=res.tokens_used,
+                    bypassed=res.bypassed,
+                    latency_ms=res.latency_ms,
+                    ok=True,
                 )
                 self._send_json(HTTPStatus.OK, asdict(res))
                 return
@@ -412,7 +603,15 @@ class _ChronoHandler(BaseHTTPRequestHandler):
                     direction,
                     weight=weight,
                     turn_id=turn_id,
-                    agent_id=str(body.get("agent_id", "http")),
+                    agent_id=agent_id,
+                )
+                self.runtime.tracker.record(
+                    agent_id=agent_id,
+                    op="feedback",
+                    scope=updated.scope if updated is not None else self.runtime.cfg.default_scope,
+                    summary=f"{direction} {mem_id} w={weight:g}",
+                    latency_ms=(time.perf_counter() - t0) * 1000.0,
+                    ok=(updated is not None),
                 )
                 if updated is None:
                     self._send_json(HTTPStatus.NOT_FOUND, {"error": f"memory not found: {mem_id}"})
@@ -430,13 +629,23 @@ class _ChronoHandler(BaseHTTPRequestHandler):
                 if turn_id is not None and not isinstance(turn_id, str):
                     self._send_json(HTTPStatus.BAD_REQUEST, {"error": "'turn_id' must be a string or null"})
                     return
+                scope = sanitize_scope(str(body.get("scope", self.runtime.cfg.default_scope)))
+                scope_for_err = scope
                 act = mem.replace(
                     slot_or_id,
                     new_text,
                     turn_id=turn_id,
-                    scope=str(body.get("scope", self.runtime.cfg.default_scope)),
-                    agent_id=str(body.get("agent_id", "http")),
+                    scope=scope,
+                    agent_id=agent_id,
                     category=str(body.get("category", "Project")),
+                )
+                self.runtime.tracker.record(
+                    agent_id=agent_id,
+                    op="replace",
+                    scope=scope,
+                    summary=f"{slot_or_id} -> {new_text}",
+                    latency_ms=(time.perf_counter() - t0) * 1000.0,
+                    ok=True,
                 )
                 self._send_json(HTTPStatus.OK, asdict(act))
                 return
@@ -446,16 +655,172 @@ class _ChronoHandler(BaseHTTPRequestHandler):
                 if not isinstance(turn_id, str) or not turn_id.strip():
                     self._send_json(HTTPStatus.BAD_REQUEST, {"error": "'turn_id' string is required"})
                     return
-                rep = mem.rollback_tainted(turn_id, dry_run=bool(body.get("dry_run", True)))
+                dry_run = bool(body.get("dry_run", True))
+                rep = mem.rollback_tainted(turn_id, dry_run=dry_run)
+                self.runtime.tracker.record(
+                    agent_id=agent_id,
+                    op="rollback",
+                    scope=self.runtime.cfg.default_scope,
+                    summary=f"turn={turn_id} dry={dry_run} purged={len(rep.purged)}",
+                    latency_ms=rep.latency_ms,
+                    ok=True,
+                )
                 self._send_json(HTTPStatus.OK, asdict(rep))
                 return
 
             if path == "/v1/compact":
                 rep = mem.compact(force=bool(body.get("force", False)))
+                self.runtime.tracker.record(
+                    agent_id=agent_id,
+                    op="compact",
+                    scope="global",
+                    summary=f"evicted={rep.evicted} cold={rep.cold_total} hot={rep.remaining_hot}",
+                    latency_ms=(time.perf_counter() - t0) * 1000.0,
+                    ok=True,
+                )
                 self._send_json(HTTPStatus.OK, asdict(rep))
                 return
 
+            if path == "/v1/handoff":
+                task = body.get("task", "")
+                summary = body.get("summary", "")
+                if not isinstance(task, str) or not isinstance(summary, str):
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": "'task' and 'summary' must be strings"})
+                    return
+                if not task.strip() and not summary.strip():
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": "'task' or 'summary' is required"})
+                    return
+                next_steps = _validate_str_list(body.get("next_steps"), "next_steps")
+                files_touched = _validate_str_list(body.get("files_touched"), "files_touched")
+                blockers = _validate_str_list(body.get("blockers"), "blockers")
+                raw_scope = body.get("scope", self.runtime.cfg.default_scope)
+                if not isinstance(raw_scope, str):
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": "'scope' must be a string"})
+                    return
+                scope = sanitize_scope(raw_scope)
+                scope_for_err = scope
+                handoff_agent = self._resolve_agent_id(body, default=self.runtime.cfg.default_agent_id)
+                sync_dir = body.get("sync_dir")
+                if sync_dir is not None and not isinstance(sync_dir, str):
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": "'sync_dir' must be a string or null"})
+                    return
+                sync_budget = _parse_non_neg_int(body.get("budget"), "budget", default=480)
+                assert sync_budget is not None
+
+                # Validate & block secrets BEFORE writing checkpoint or ingesting into MemoryOS.
+                clock_before = float(mem.store.get_clock())
+                cp = self.runtime.tracker.save_checkpoint(
+                    scope=scope,
+                    agent_id=handoff_agent,
+                    task=task,
+                    summary=summary,
+                    next_steps=next_steps,
+                    files_touched=files_touched,
+                    blockers=blockers,
+                    logical_clock=clock_before,
+                    block_on_secret=True,
+                )
+                ingest_text = f"{cp['task']}: {cp['summary']}" if (cp["task"] and cp["summary"]) else (cp["summary"] or cp["task"])
+                ing_res = mem.ingest(
+                    ingest_text,
+                    scope=scope,
+                    agent_id=handoff_agent,
+                    source_tier="explicit",
+                )
+                # Keep checkpoint logical_clock aligned with post-ingest clock.
+                cp = self.runtime.tracker.save_checkpoint(
+                    scope=scope,
+                    agent_id=handoff_agent,
+                    task=cp["task"],
+                    summary=cp["summary"],
+                    next_steps=cp["next_steps"],
+                    files_touched=cp["files_touched"],
+                    blockers=cp["blockers"],
+                    logical_clock=ing_res.tau,
+                    block_on_secret=True,
+                )
+
+                sync_out: dict[str, Any] | None = None
+                effective_sync_dir = sync_dir or self.runtime.cfg.auto_sync_path
+                if effective_sync_dir:
+                    try:
+                        sync_out = self._run_sync(
+                            effective_sync_dir,
+                            scope=scope,
+                            budget=sync_budget,
+                            dry_run=False,
+                        )
+                    except ImportError:
+                        sync_out = {"ok": False, "error": "sync module unavailable"}
+
+                self.runtime.tracker.record(
+                    agent_id=handoff_agent,
+                    op="handoff_save",
+                    scope=scope,
+                    summary=f"{cp['task']} | {cp['summary']}" if cp["task"] else cp["summary"],
+                    latency_ms=(time.perf_counter() - t0) * 1000.0,
+                    ok=True,
+                )
+                resp_payload: dict[str, Any] = {
+                    "ok": True,
+                    "checkpoint": cp,
+                    "ingest": asdict(ing_res),
+                }
+                if sync_out is not None:
+                    resp_payload["sync"] = sync_out
+                self._send_json(HTTPStatus.OK, resp_payload)
+                return
+
+            if path == "/v1/sync":
+                repo_dir = body.get("repo_dir", self.runtime.cfg.auto_sync_path)
+                if not isinstance(repo_dir, str) or not repo_dir.strip():
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": "'repo_dir' string is required"})
+                    return
+                raw_scope = body.get("scope")
+                if raw_scope is not None and not isinstance(raw_scope, str):
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": "'scope' must be a string or null"})
+                    return
+                scope_val = sanitize_scope(raw_scope) if raw_scope else None
+                if scope_val:
+                    scope_for_err = scope_val
+                budget_val = _parse_non_neg_int(body.get("budget"), "budget", default=480)
+                assert budget_val is not None
+                dry_run = bool(body.get("dry_run", False))
+                targets = body.get("targets")
+                target_tuple = _validate_str_list(targets, "targets") if targets is not None else None
+                try:
+                    sync_res = self._run_sync(
+                        repo_dir,
+                        scope=scope_val,
+                        budget=budget_val,
+                        dry_run=dry_run,
+                        targets=target_tuple,
+                    )
+                except ImportError:
+                    self._send_json(HTTPStatus.NOT_IMPLEMENTED, {"error": "sync module unavailable"})
+                    return
+                self.runtime.tracker.record(
+                    agent_id=agent_id,
+                    op="sync",
+                    scope=scope_val or self.runtime.cfg.default_scope,
+                    summary=f"sync repo={Path(repo_dir).name} dry={dry_run}",
+                    latency_ms=(time.perf_counter() - t0) * 1000.0,
+                    ok=True,
+                )
+                self._send_json(HTTPStatus.OK, sync_res)
+                return
+
             self._send_json(HTTPStatus.NOT_FOUND, {"error": f"unknown endpoint: {path}"})
+        except SecretDetectedError as exc:
+            self.runtime.tracker.record(
+                agent_id=agent_id,
+                op=path.rsplit("/", 1)[-1] or "write",
+                scope=scope_for_err,
+                summary=f"secret_blocked: {', '.join(exc.rules)}",
+                latency_ms=(time.perf_counter() - t0) * 1000.0,
+                ok=False,
+            )
+            self._dispatch_error(exc)
         except Exception as exc:
             self._dispatch_error(exc)
 

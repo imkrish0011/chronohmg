@@ -40,6 +40,10 @@ class DaemonConfig:
     auth_token: str | None = None
     max_request_bytes: int = 1_048_576  # 1 MiB safety cap
     compact_interval_sec: float = 0.0  # 0 = manual/API only; >0 runs background compaction sweep
+    auto_scope: bool = True
+    auto_sync_path: str | None = None
+    max_handoff_events: int = 200
+    default_agent_id: str = "cli"
 
     def resolved_cold_log(self, db_path: str | None = None) -> str | None:
         """Return the cold-archive JSONL path, colocating beside non-default SQLite DBs."""
@@ -62,6 +66,8 @@ class DaemonConfig:
             raise ValueError("rate_limit_writes_per_min must be >= 0")
         if self.compact_interval_sec < 0.0:
             raise ValueError("compact_interval_sec must be >= 0")
+        if self.max_handoff_events < 1:
+            raise ValueError("max_handoff_events must be >= 1")
         has_token = bool(self.auth_token and self.auth_token.strip())
         if self.host.strip().lower() not in _LOOPBACK_HOSTS and not has_token:
             raise ValueError(
@@ -108,8 +114,8 @@ class DaemonConfig:
                 data[f.name] = int(val)
             elif isinstance(cur, float):
                 data[f.name] = float(val)
-            elif f.name in ("auth_token", "cold_log"):
-                data[f.name] = val.strip() or None if f.name == "auth_token" else (val or None)
+            elif f.name in ("auth_token", "cold_log", "auto_sync_path"):
+                data[f.name] = val.strip() or None if f.name == "auth_token" else (val.strip() or None)
             else:
                 data[f.name] = val
         cfg = DaemonConfig(**data)

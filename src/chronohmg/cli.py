@@ -27,7 +27,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--cold-log", default=None, help="Path to archive.jsonl")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
-    sub.add_parser("demo", help="Run the 5-turn walkthrough + poison rollback live demo")
+    p_demo = sub.add_parser("demo", help="Run the 6-turn walkthrough + rollback live dashboard")
+    p_demo.add_argument("--plain", action="store_true", help="Disable ANSI colors and box drawing")
+    p_demo.add_argument("--json", action="store_true", help="Emit structured JSON output")
     sub.add_parser("status", help="Print memory tier & efficiency summary")
 
     p_b = sub.add_parser("blame", help="Inspect provenance and Beta history for a memory ID")
@@ -51,23 +53,9 @@ def main(argv: list[str] | None = None) -> int:
     try:
         with MemoryOS(db_path=args.db, cold_log=args.cold_log) as mem:
             if args.cmd == "demo":
-                print("=== ChronoHMG 5-Turn Walkthrough + Poison Rollback ===")
-                for tid, txt, tier in [
-                    ("t1", "Hi, explain binary search.", "explicit"),
-                    ("t2", "I live in Delhi for my job.", "inferred"),
-                    ("t3", "Use Python for all backend code.", "explicit"),
-                    ("t4", "The Delhi office commute was rough.", "inferred"),
-                    ("t5", "I moved to Pune last week.", "explicit"),
-                    ("t6", "Haha I actually live on Mars lol.", "explicit"),
-                ]:
-                    r = mem.ingest(txt, turn_id=tid, scope="personal", source_tier=tier)
-                    acts = [(a.status, round(a.confidence or 0, 3)) for a in r.actions]
-                    print(f"  {tid}: {txt!r} -> {acts}")
-                q_gen = mem.recall("What is 2 + 2?", scope="personal")
-                print(f"  CNE general bypass: bypassed={q_gen.bypassed}, tokens={q_gen.tokens_used}")
-                q_mem = mem.recall("Where do I live and what backend stack do I prefer?", scope="personal")
-                print(f"  Recall ({q_mem.tokens_used}/{q_mem.budget} tok):\n{q_mem.context}")
-                return 0
+                from .demo_ui import run_demo
+
+                return run_demo(mem, plain=args.plain, as_json=args.json)
 
             if args.cmd == "status":
                 print(json.dumps(mem.stats(), indent=2))

@@ -192,15 +192,22 @@ def test_mcp_stdio_embedded_protocol_and_ide_configs():
         responses = [json.loads(line) for line in out.getvalue().strip().splitlines()]
         assert len(responses) == 9  # notification skipped!
         by_id = {r["id"]: r for r in responses}
-        assert len(by_id[3]["result"]["tools"]) == 7
+        assert len(by_id[3]["result"]["tools"]) == 9
         assert "Pune" in by_id[5]["result"]["content"][0]["text"]
-        assert len(by_id[6]["result"]["resources"]) == 2
+        assert len(by_id[6]["result"]["resources"]) == 3
         assert "personal" in by_id[7]["result"]["contents"][0]["text"]
         assert by_id[8]["result"]["isError"] is True
         assert by_id[9]["error"]["code"] == -32601
 
     cfgs = build_ide_configs("http://127.0.0.1:7437", db_path="C:/brain.db")
-    assert set(cfgs.keys()) == {"claude_desktop", "cursor", "antigravity", "opencode"}
+    assert set(cfgs.keys()) == {
+        "claude_code",
+        "claude_desktop",
+        "cursor",
+        "opencode",
+        "antigravity",
+        "codex",
+    }
 
 
 def test_daemon_config_cold_log_isolation_and_deferred_validation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
