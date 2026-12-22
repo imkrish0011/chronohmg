@@ -32,6 +32,10 @@ class AsyncChronoMemory:
         """Asynchronously ingest a string or chat message list."""
         return await asyncio.to_thread(self._client.add, content, **kwargs)
 
+    async def add_many(self, items: list[Any], **kwargs: Any) -> list[IngestResult]:
+        """Asynchronously batch-ingest multiple strings, chat lists, dicts, or tuples."""
+        return await asyncio.to_thread(self._client.add_many, items, **kwargs)
+
     async def search(self, query: str, **kwargs: Any) -> list[MemoryHit]:
         """Asynchronously search scoped memory returning ranked :class:`MemoryHit` objects."""
         return await asyncio.to_thread(self._client.search, query, **kwargs)
@@ -70,6 +74,10 @@ class AsyncChronoMemory:
         """Asynchronously soft-delete a single memory node."""
         return await asyncio.to_thread(self._client.delete, mem_id, **kwargs)
 
+    async def delete_all(self, **kwargs: Any) -> int:
+        """Asynchronously soft-delete all active memories inside a scope (requires ``confirm=True``)."""
+        return await asyncio.to_thread(self._client.delete_all, **kwargs)
+
     async def feedback(self, mem_id: str, direction: str, **kwargs: Any) -> MemoryNode | None:
         """Asynchronously record Beta feedback on a memory node."""
         return await asyncio.to_thread(self._client.feedback, mem_id, direction, **kwargs)
@@ -93,6 +101,10 @@ class AsyncChronoMemory:
     async def compact(self, *, force: bool = False) -> CompactReport:
         """Asynchronously compact stale hot memories to the cold SHA-256 archive."""
         return await asyncio.to_thread(self._client.compact, force=force)
+
+    async def verify_archive(self) -> tuple[bool, int, str]:
+        """Asynchronously verify SHA-256 hash-chain integrity of the cold archive."""
+        return await asyncio.to_thread(self._client.verify_archive)
 
     async def export_data(self, **kwargs: Any) -> dict[str, Any]:
         """Asynchronously export a portable JSON-serializable snapshot."""

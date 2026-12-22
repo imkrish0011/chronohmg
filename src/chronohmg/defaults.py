@@ -18,6 +18,67 @@ _STOP_WORDS = {
     "tell", "show", "about",
 }
 
+# Minimal zero-dependency alias map from variants/synonyms to canonical root words.
+# Only non-canonical variants emit an extra weighted alias feature, so canonical words
+# incur zero hash-collision noise or L2-norm bloat in 256-dim SHA-256 vectors.
+_SYNONYM_ALIAS: dict[str, str] = {
+    "psql": "postgresql",
+    "postgres": "postgresql",
+    "pg": "postgresql",
+    "db": "database",
+    "dbs": "database",
+    "databases": "database",
+    "datastore": "database",
+    "prod": "production",
+    "hosted": "deploy",
+    "hosting": "deploy",
+    "deployed": "deploy",
+    "deploys": "deploy",
+    "deploying": "deploy",
+    "deployment": "deploy",
+    "relocated": "live",
+    "relocate": "live",
+    "moved": "live",
+    "reside": "live",
+    "resides": "live",
+    "residing": "live",
+    "living": "live",
+    "lives": "live",
+    "city": "live",
+    "town": "live",
+    "formatter": "format",
+    "formatting": "format",
+    "formatted": "format",
+    "linter": "lint",
+    "linting": "lint",
+    "authentication": "auth",
+    "authorization": "auth",
+    "login": "auth",
+    "signin": "auth",
+    "site": "website",
+    "webpage": "website",
+    "homepage": "website",
+    "url": "link",
+    "domain": "link",
+    "repo": "repository",
+    "codebase": "repository",
+    "tests": "test",
+    "testing": "test",
+    "prefer": "preference",
+    "prefers": "preference",
+    "preferred": "preference",
+    "errors": "error",
+    "exceptions": "error",
+    "exception": "error",
+    "due": "deadline",
+    "submission": "deadline",
+    "ide": "editor",
+    "allergic": "allergy",
+    "typed": "typing",
+    "typecheck": "typing",
+    "typechecker": "typing",
+}
+
 
 class HashEmbedder:
     """Mode A: Deterministic SHA-256 signed feature-hashing embedder (zero external deps)."""
@@ -34,7 +95,12 @@ class HashEmbedder:
         # Unigrams weighted highest to suppress char-trigram collision noise
         feats: list[tuple[str, float]] = [(t, 2.2) for t in toks]
         feats.extend((f"{toks[i]}_{toks[i + 1]}", 1.6) for i in range(len(toks) - 1))
+        seen_alias: set[str] = set()
         for t in toks:
+            alias = _SYNONYM_ALIAS.get(t)
+            if alias and alias not in seen_alias:
+                seen_alias.add(alias)
+                feats.append((alias, 1.4))
             if len(t) >= 4:
                 for i in range(len(t) - 2):
                     feats.append((f"c:{t[i:i + 3]}", 0.25))

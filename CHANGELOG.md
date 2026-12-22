@@ -4,6 +4,27 @@ All notable changes to **`chronohmg`** are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.0] - 2026-12-22
+
+### Added
+- **Daemon persistence & real-time SSE (`/v1/stream`)**: Added additive SQLite tables (`daemon_counters`, `daemon_agents`, `handoff_history`) backward-compatible with `v0.5.0` databases so CNE bypass rate, per-agent read/write telemetry, `last_seen_ts`, and cross-agent handoff timelines survive daemon restarts.
+- **Control Center `/ui` upgrades**: Replaced polling-only refresh with live `fetch()` + `ReadableStream` SSE updates (keeping Bearer tokens out of URLs with automatic 4.5 s fallback polling), fixed `.conf-fill` bar visibility (`display: block`), added clean activity badges, added a cross-agent handoff timeline strip, and added a **Connections** view with safe one-click Preview / Connect / Disconnect backed by `/v1/clients*`.
+- **Safe client disconnect (`chronohmgd disconnect` / `disconnect_clients`)**: Removes only ChronoHMG MCP entries (and ChronoHMG Claude Code hooks) after writing `.chronohmg.bak` backups; never overwrites corrupt JSON or unrelated servers. Also added `chronohmgd agents`.
+- **Unified `chronohmg` CLI**: Added SDK memory verbs (`add`, `search`, `recall`, `list`, `forget`, `history`, `explain`, `export`, `import`) plus direct forwarding of daemon verbs (`serve`/`up`, `ping`, `connect`, `disconnect`, `agents`, `doctor`, `ui`, `top`, `sync`, `handoff`, `service`, `init-config`, `mcp`, `hook`) while preserving every existing `v0.5.0` command.
+- **Full remote HTTP SDK parity & pluggable backends**: Added `MemoryBackend` protocol, `LocalMemoryBackend`, and `RemoteHTTPBackend` plus `/v1/nodes*`, `/v1/explain`, `/v1/export`, `/v1/import` daemon endpoints so `ChronoMemory` and `AsyncChronoMemory` support `get`, `get_all`, `delete`, `delete_all`, `explain`, `timetravel`, `export_data`, `import_data`, and hybrid-scored `search` identically over HTTP.
+- **SDK ergonomics & zero-dep integrations**: Added `add_many()` batch ingestion, fluent `MemoryBuilder`, zero-third-party-dependency duck-typed helpers (`LangChainMemoryAdapter`, `LlamaIndexMemoryAdapter`, `make_fastapi_dependency`, `make_async_fastapi_dependency`, `@remember_turns`), and conservative additive stemming + concept canonicalization inside `HashEmbedder` (preserving `hash:sha256-123gram:256` model ID compatibility).
+- **Runnable `v0.6.0` examples**: Added `01_quickstart_sdk.py`, `02_agent_tools_and_session.py`, `03_builder_batch_and_integrations.py`, and `04_remote_daemon_and_handoff.py` using ephemeral temp stores.
+
+## [0.5.0] - 2026-12-21
+
+### Added
+- High-level `ChronoMemory` SDK (`client.py`), `AsyncChronoMemory` (`async_client.py`), `MemorySession` + OpenAI/Anthropic self-editing tools (`tools.py`), multi-sentence `RuleExtractor`, `MemoryOS.{delete,list_nodes,export_snapshot,import_snapshot,explain_recall}`, and `docs/09_python_sdk.md`.
+
+## [0.4.0] - 2026-12-21
+
+### Added
+- Connected Brain Control Center (`/ui`), `chronohmgd connect`/`doctor`/`sync`/`handoff`/`service`, and auto-scoped git-repo memory across 6 coding agents.
+
 ## [0.3.1] - 2026-12-20
 
 ### Fixed

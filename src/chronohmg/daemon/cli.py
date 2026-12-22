@@ -20,7 +20,7 @@ from .. import __version__
 from ..config import ChronoConfig
 from ..models import ChronoHMGError, SecretDetectedError
 from ..mos import MemoryOS
-from .clients import build_all_ide_configs, connect_clients
+from .clients import build_all_ide_configs, connect_clients, disconnect_clients, get_client_statuses
 from .config import DaemonConfig
 from .dashboard import run_dashboard
 from .doctor import format_doctor_report, run_doctor
@@ -415,6 +415,14 @@ def main(argv: list[str] | None = None) -> int:
     p_c.add_argument("--db", default=None)
     p_c.add_argument("--json", action="store_true", help="Emit raw JSON report")
 
+    p_dc = sub.add_parser("disconnect", help="Safely remove ONLY ChronoHMG MCP entries (and Claude hooks)")
+    p_dc.add_argument("--targets", nargs="*", default=None, help="Subset of agents (space or comma separated)")
+    p_dc.add_argument("--dry-run", action="store_true", help="Preview removals without modifying any file")
+    p_dc.add_argument("--json", action="store_true", help="Emit raw JSON report")
+
+    p_ag = sub.add_parser("agents", help="Show connection status across all 6 supported coding agents")
+    p_ag.add_argument("--json", action="store_true", help="Emit raw JSON status list")
+
     p_d = sub.add_parser("doctor", help="Run read-only diagnostics on Python, daemon, WAL, archives, and IDEs")
     p_d.add_argument("--url", default=None)
     p_d.add_argument("--db", default=None)
@@ -614,6 +622,30 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 _safe_print(_format_connect_report(report))
             return 0 if report.get("ok") else 1
+
+        if args.cmd == "disconnect":
+            report = disconnect_clients(targets=_parse_targets(args.targets), dry_run=args.dry_run)
+            if args.json:
+                _safe_print(json.dumps(report, indent=2, ensure_ascii=False))
+            else:
+                mode = "dry-run" if report.get("dry_run") else "live"
+                _safe_print(f"chronohmgd disconnect ({mode})")
+                for target, info in (report.get("clients") or {}).items():
+                    _safe_print(f"  client {target:<15s}: {info.get('status', '?'):<16s} {info.get('path', '')}")
+                hk = report.get("claude_code_hooks")
+                if isinstance(hk, dict):
+                    _safe_print(f"  hooks  claude_code    : {hk.get('status', '?'):<16s} {hk.get('path', '')}")
+            return 0 if report.get("ok") else 1
+
+        if args.cmd == "agents":
+            statuses = get_client_statuses()
+            if args.json:
+                _safe_print(json.dumps({"clients": statuses}, indent=2, ensure_ascii=False))
+            else:
+                for st in statuses:
+                    flag = "CORRUPT" if st["corrupt"] else ("CONNECTED" if st["connected"] else "not connected")
+                    _safe_print(f"  {st['label']:<16s} ({st['target']:<14s}): {flag:<14s} {st['path']}")
+            return 0
 
         if args.cmd == "doctor":
             url = args.url or cfg.base_url

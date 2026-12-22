@@ -1,13 +1,13 @@
 # ChronoHMG (`chronohmg`)
 
 [![CI](https://github.com/imkrish0011/chronohmg/actions/workflows/ci.yml/badge.svg)](https://github.com/imkrish0011/chronohmg/actions/workflows/ci.yml)
-[![Version: 0.4.0](https://img.shields.io/badge/version-0.4.0-FF5D1F.svg)](pyproject.toml)
+[![Version: 0.6.0](https://img.shields.io/badge/version-0.6.0-FF5D1F.svg)](pyproject.toml)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](pyproject.toml)
 [![Dependencies: Zero](https://img.shields.io/badge/dependencies-zero%20(stdlib)-brightgreen.svg)](pyproject.toml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-black.svg)](LICENSE)
 [![Typed: PEP 561](https://img.shields.io/badge/typing-PEP%20561-informational.svg)](src/chronohmg/py.typed)
 
-A **zero-dependency, pure-Python** Memory Operating System (**ChronoHMG v0.4.0**) that connects **Codex, Claude Code, Claude Desktop, Cursor, OpenCode, and Google Antigravity** to **one shared, local, git-repo-scoped brain** — so switching agents when tokens run out takes zero copy-paste and zero memory loss.
+A **zero-dependency, pure-Python** Memory Operating System (**ChronoHMG v0.6.0**) that connects **Codex, Claude Code, Claude Desktop, Cursor, OpenCode, and Google Antigravity** to **one shared, local, git-repo-scoped brain** — so switching agents when tokens run out takes zero copy-paste and zero memory loss.
 
 Backed by SQLite WAL, a tamper-evident SHA-256-chained cold archive, a localhost HTTP + MCP kernel daemon (`chronohmgd`), a zero-CDN live browser console (`/ui`), and deterministic `AGENTS.md` / `.cursor/rules/chronohmg.mdc` mirroring.
 
@@ -86,22 +86,35 @@ pip install "chronohmg[tiktoken]"   # Exact OpenAI-style tokenizer counts
 
 ---
 
-## 30-Second Python SDK Quickstart (`v0.5.0`)
+## 30-Second Python SDK Quickstart (`v0.6.0`)
 
-Use the high-level **`ChronoMemory`** SDK (Mem0-style CRUD + MemGPT-style self-editing tools + async + remote daemon mode), or the lower-level `MemoryOS` kernel directly:
+Use the high-level **`ChronoMemory`** SDK (Mem0-style CRUD + MemGPT-style self-editing tools + fluent `MemoryBuilder` + `add_many()` + zero-dep framework adapters + full remote daemon HTTP parity), or the lower-level `MemoryOS` kernel directly:
 
 ```python
-from chronohmg import ChronoMemory
+from chronohmg import MemoryBuilder, remember_turns
 
-with ChronoMemory.local("~/.chronohmg/brain.db", budget=640) as mem:
-    mem.add("Always run pytest -q. Our live site runs at chronohmg.justkrish.me.", user_id="alice", turn_id="t1")
-    assert mem.search("What is 25 * 4?", user_id="alice") == []  # 0-token CNE bypass!
-    hits = mem.search("What test command and site URL do I use?", user_id="alice")
-    messages = mem.inject([{"role": "user", "content": "Which test command should I run?"}], user_id="alice")
+with MemoryBuilder().local("~/.chronohmg/brain.db").budget(640).scope("repo:app").strict_scope().build() as mem:
+    mem.add_many([
+        "Always run pytest -q before merging.",
+        "Our API uses PostgreSQL in production.",
+    ])
+    assert mem.search("What is 25 * 4?") == []  # 0-token CNE bypass!
+    hits = mem.search("What database do we use?")  # synonym/paraphrase-resilient!
+    messages = mem.inject([{"role": "user", "content": "Which test command should I run?"}])
     tools = mem.tools(fmt="openai")  # or fmt="anthropic"
 ```
 
-See **[09. High-Level Python SDK (`ChronoMemory`)](docs/09_python_sdk.md)** for `from_ollama`, `from_gemini`, `from_groq`, `from_openai`, `remote()`, `AsyncChronoMemory`, `MemorySession`, `export_data()`/`import_data()`, `explain()`, and `undo_turn()`.
+Unified CLI works for both memory operations and daemon management:
+
+```powershell
+chronohmg up                                 # start localhost daemon + /ui SSE Control Center
+chronohmg connect --dry-run                  # preview IDE MCP setup
+chronohmg agents                             # list connection status for all 6 agents
+chronohmg add "Always run ruff format in CI" --scope repo:app
+chronohmg search "What formatter do we use?" --scope repo:app
+```
+
+See **[09. High-Level Python SDK (`ChronoMemory`)](docs/09_python_sdk.md)** for `MemoryBuilder`, `MemoryBackend`, `RemoteHTTPBackend`, `LangChainMemoryAdapter`, `LlamaIndexMemoryAdapter`, `make_fastapi_dependency`, `@remember_turns`, `from_ollama`/`from_gemini`/`from_groq`/`from_openai`, `AsyncChronoMemory`, `MemorySession`, `export_data()`/`import_data()`, `explain()`, and `undo_turn()`.
 
 Try the interactive CLI walkthrough right away:
 

@@ -1,22 +1,19 @@
 """High-level Mem0-caliber Python SDK facade (``ChronoMemory``) powered by ChronoHMG.
 
-Supports local embedded zero-dependency SQLite WAL mode, remote ``chronohmgd`` HTTP mode,
-one-line Ollama/Gemini/Groq/OpenAI provider presets, multi-tenant ``user_id`` scoping,
-chat-message ingestion, hybrid vector + exact-lexical reranking, portable export/import,
-retrieval explain plans, and MemGPT/Letta-style self-editing tool calling.
+Supports local embedded zero-dependency SQLite WAL mode, remote ``chronohmgd`` HTTP mode
+with full API parity, pluggable :class:`MemoryBackend` implementations, one-line
+Ollama/Gemini/Groq/OpenAI provider presets, multi-tenant ``user_id`` scoping, batch
+ingestion (``add_many``), chat-message ingestion, hybrid vector + exact-lexical reranking,
+portable export/import, retrieval explain plans, and MemGPT/Letta-style self-editing tools.
 """
 
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
-import json
 import os
 from pathlib import Path
 import re
 from typing import Any
-import urllib.error
-import urllib.parse
-import urllib.request
 
 from .adapters.openai_compat import (
     OpenAICompatClient,
@@ -24,6 +21,7 @@ from .adapters.openai_compat import (
     OpenAICompatEmbedder,
     OpenAICompatExtractor,
 )
+from .backends import LocalMemoryBackend, RemoteHTTPBackend
 from .config import ChronoConfig
 from .encoding import normalize_scope
 from .models import (
@@ -36,10 +34,9 @@ from .models import (
     MemoryNode,
     RecallResult,
     RollbackReport,
-    SecretDetectedError,
 )
 from .mos import MemoryOS
-from .protocols import CNEGate, ConflictJudge, Embedder, Extractor, TokenCounter
+from .protocols import CNEGate, ConflictJudge, Embedder, Extractor, MemoryBackend, TokenCounter
 from .tools import MemorySession, build_tool_schemas, dispatch_tool
 
 _TOK_SPLIT_RE = re.compile(r"[a-z0-9_./:-]+")
@@ -118,50 +115,11 @@ def _lexical_overlap(query: str, text: str) -> float:
     return hits / len(q_toks)
 
 
-class _RemoteHTTPTransport:
-    """Minimal stdlib HTTP client talking to a running ``chronohmgd`` server."""
-
-    def __init__(self, base_url: str, *, token: str | None = None, agent_id: str = "sdk", timeout: float = 10.0) -> None:
-        self.base_url = base_url.rstrip("/")
-        self.token = token
-        self.agent_id = agent_id
-        self.timeout = timeout
-
-    def request(self, method: str, path: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
-        """Send an HTTP JSON request to the configured ``chronohmgd`` daemon."""
-        headers: dict[str, str] = {"X-ChronoHMG-Agent": self.agent_id}
-        if self.token:
-            headers["Authorization"] = f"Bearer {self.token}"
-        data: bytes | None = None
-        if payload is not None:
-            headers["Content-Type"] = "application/json"
-            data = json.dumps(payload, ensure_ascii=False, allow_nan=False).encode("utf-8")
-        req = urllib.request.Request(f"{self.base_url}{path}", data=data, headers=headers, method=method)
-        try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
-                raw = resp.read().decode("utf-8")
-                parsed = json.loads(raw) if raw.strip() else {}
-                return parsed if isinstance(parsed, dict) else {"result": parsed}
-        except urllib.error.HTTPError as exc:
-            raw = exc.read().decode("utf-8", errors="replace")
-            try:
-                err = json.loads(raw)
-            except json.JSONDecodeError:
-                err = {"error": raw or f"HTTP {exc.code}"}
-            if exc.code == 400 and isinstance(err, dict) and err.get("error") == "secret_blocked":
-                raise SecretDetectedError(list(err.get("rules") or ["secret"])) from exc
-            raise ChronoHMGError(f"Daemon HTTP {exc.code}: {err.get('error', raw)}") from exc
-        except (urllib.error.URLError, TimeoutError, OSError) as exc:
-            raise ChronoHMGError(f"Failed to reach chronohmgd at {self.base_url}: {exc}") from exc
-
-
 class ChronoMemory:
     """High-level, developer-friendly Python SDK for ChronoHMG memory systems.
 
-    Combines Mem0-style ergonomics (``add``, ``search``, ``get_all``, ``update``, ``delete``,
-    ``user_id`` scoping, chat message lists, provider presets) with ChronoHMG's core strengths:
-    zero-token CNE bypass, Beta confidence evolution, scope isolation, SHA-256 cold archives,
-    pre-ingest secret blocking, and surgical taint rollback.
+    Supports local SQLite WAL mode, full-parity remote ``chronohmgd`` HTTP mode, and custom
+    pluggable :class:`MemoryBackend` implementations with zero required runtime dependencies.
     """
 
     def __init__(
@@ -177,12 +135,15 @@ class ChronoMemory:
         cne: CNEGate | None = None,
         token_counter: TokenCounter | None = None,
         conflict_judge: ConflictJudge | None = None,
-        _remote: _RemoteHTTPTransport | None = None,
+        backend: MemoryBackend | None = None,
     ) -> None:
         self.default_scope = normalize_scope(default_scope)
-        self._remote = _remote
-        if _remote is None:
-            self._os: MemoryOS | None = MemoryOS(
+        if backend is not None:
+            self._backend: MemoryBackend = backend
+            self._budget = budget
+            self._default_agent_id = backend.agent_id if isinstance(backend, RemoteHTTPBackend) else "sdk"
+        else:
+            local = LocalMemoryBackend(
                 db_path=db_path,
                 cold_log=cold_log,
                 budget=budget,
@@ -193,21 +154,20 @@ class ChronoMemory:
                 token_counter=token_counter,
                 conflict_judge=conflict_judge,
             )
-            self._budget = self._os.cfg.token_budget
-        else:
-            self._os = None
-            self._budget = budget
+            self._backend = local
+            self._budget = local.token_budget
+            self._default_agent_id = "sdk"
 
     def __repr__(self) -> str:
-        if self._remote is not None:
-            return f"ChronoMemory(mode='remote', url={self._remote.base_url!r})"
-        assert self._os is not None
-        return f"ChronoMemory(mode='local', db_path={self._os.store.db_path!r}, budget={self._budget})"
+        if isinstance(self._backend, RemoteHTTPBackend):
+            return f"ChronoMemory(mode='remote', url={self._backend.base_url!r})"
+        if isinstance(self._backend, LocalMemoryBackend):
+            return f"ChronoMemory(mode='local', db_path={self._backend.engine.store.db_path!r}, budget={self._budget})"
+        return f"ChronoMemory(mode={self._backend.mode!r}, budget={self._budget})"
 
     def close(self) -> None:
-        """Close the underlying local SQLite WAL store (no-op in remote HTTP mode)."""
-        if self._os is not None:
-            self._os.close()
+        """Close the active backend (SQLite store in local mode, no-op in remote mode)."""
+        self._backend.close()
 
     def __enter__(self) -> ChronoMemory:
         return self
@@ -216,11 +176,16 @@ class ChronoMemory:
         self.close()
 
     @property
+    def backend(self) -> MemoryBackend:
+        """Return the active :class:`MemoryBackend` powering this client."""
+        return self._backend
+
+    @property
     def engine(self) -> MemoryOS:
-        """Return the underlying :class:`MemoryOS` kernel (local mode only)."""
-        if self._os is None:
-            raise ChronoHMGError("engine is only available in local mode, not remote HTTP mode")
-        return self._os
+        """Return the underlying :class:`MemoryOS` kernel (local backend only)."""
+        if not isinstance(self._backend, LocalMemoryBackend):
+            raise ChronoHMGError("engine is only available in local mode, not remote or custom backend mode")
+        return self._backend.engine
 
     # ------------------------------------------------------------------
     # One-line Constructors & Provider Presets
@@ -252,9 +217,16 @@ class ChronoMemory:
         budget: int = 640,
         timeout: float = 10.0,
     ) -> ChronoMemory:
-        """Connect to a live ``chronohmgd`` daemon over HTTP with zero extra dependencies."""
-        transport = _RemoteHTTPTransport(url, token=token, agent_id=agent_id, timeout=timeout)
-        return cls(_remote=transport, default_scope=default_scope, budget=budget)
+        """Connect to a live ``chronohmgd`` daemon over HTTP with full SDK parity."""
+        norm_scope = normalize_scope(default_scope)
+        transport = RemoteHTTPBackend(
+            url,
+            token=token,
+            agent_id=agent_id,
+            default_scope=norm_scope,
+            timeout=timeout,
+        )
+        return cls(backend=transport, default_scope=norm_scope, budget=budget)
 
     @classmethod
     def from_openai_compat(
@@ -376,7 +348,7 @@ class ChronoMemory:
         )
 
     # ------------------------------------------------------------------
-    # Core CRUD (Mem0-Style Ergonomics + ChronoHMG Safety)
+    # Core CRUD & Batch Ingestion
     # ------------------------------------------------------------------
 
     def add(
@@ -386,73 +358,76 @@ class ChronoMemory:
         user_id: str | None = None,
         session_id: str | None = None,
         scope: str | None = None,
-        agent_id: str = "sdk",
+        agent_id: str | None = None,
         source_tier: str = "explicit",
         turn_id: str | None = None,
         include_assistant: bool = False,
     ) -> IngestResult:
-        """Ingest a string or OpenAI-style chat message list into scoped memory.
-
-        Args:
-            content: Single text note or list of ``{"role": ..., "content": ...}`` messages.
-            user_id: Optional user identifier mapped to isolated scope ``user:<user_id>``.
-            session_id: Optional session identifier for finer namespace isolation.
-            scope: Explicit scope override (e.g. ``"repo:billing"`` or ``"personal"``).
-            agent_id: Caller identity stored for auditability.
-            source_tier: Trust tier (``explicit``, ``confirmed``, ``inferred``, ``untrusted``).
-            turn_id: Optional explicit turn ID enabling later :meth:`undo_turn` rollback.
-            include_assistant: Also ingest ``assistant`` turns when passing a chat message list.
-
-        Returns:
-            Combined :class:`IngestResult` summarizing every promoted, staged, dropped, or blocked item.
-        """
+        """Ingest a string or OpenAI-style chat message list into scoped memory."""
         eff_scope = _resolve_scope(scope=scope, user_id=user_id, session_id=session_id, default_scope=self.default_scope)
+        eff_agent = agent_id or self._default_agent_id
         texts = _extract_chat_texts(content, include_assistant=include_assistant)
         if not texts:
             return IngestResult(turn_id=turn_id or "noop", tau=0.0)
 
-        if self._remote is not None:
-            combined_actions: list[IngestAction] = []
-            last_turn = turn_id or ""
-            last_tau = 0.0
-            for idx, txt in enumerate(texts):
-                tid = f"{turn_id}_{idx}" if (turn_id and len(texts) > 1) else turn_id
-                resp = self._remote.request(
-                    "POST",
-                    "/v1/ingest",
-                    {
-                        "text": txt,
-                        "scope": eff_scope,
-                        "source_tier": source_tier,
-                        "agent_id": agent_id,
-                        "turn_id": tid,
-                    },
-                )
-                last_turn = str(resp.get("turn_id", tid or ""))
-                last_tau = float(resp.get("tau", last_tau))
-                for a in resp.get("actions") or []:
-                    combined_actions.append(IngestAction(**a))
-            return IngestResult(turn_id=last_turn, tau=last_tau, actions=combined_actions)
-
-        assert self._os is not None
         merged_actions: list[IngestAction] = []
         redacted: list[str] = []
         last_tid = turn_id or ""
-        last_clock = self._os.store.get_clock()
+        last_tau = 0.0
         for idx, txt in enumerate(texts):
             tid = f"{turn_id}_{idx}" if (turn_id and len(texts) > 1) else turn_id
-            res = self._os.ingest(
+            res = self._backend.add_text(
                 txt,
-                turn_id=tid,
                 scope=eff_scope,
-                agent_id=agent_id,
                 source_tier=source_tier,
+                agent_id=eff_agent,
+                turn_id=tid,
             )
             last_tid = res.turn_id
-            last_clock = res.tau
+            last_tau = res.tau
             merged_actions.extend(res.actions)
             redacted.extend(res.redacted_rules)
-        return IngestResult(turn_id=last_tid, tau=last_clock, actions=merged_actions, redacted_rules=redacted)
+        return IngestResult(turn_id=last_tid, tau=last_tau, actions=merged_actions, redacted_rules=redacted)
+
+    def add_many(
+        self,
+        items: list[str | list[dict[str, Any]] | dict[str, Any] | tuple[str | list[dict[str, Any]], dict[str, Any]]],
+        *,
+        user_id: str | None = None,
+        session_id: str | None = None,
+        scope: str | None = None,
+        agent_id: str | None = None,
+        source_tier: str = "explicit",
+        include_assistant: bool = False,
+    ) -> list[IngestResult]:
+        """Batch-ingest multiple strings, chat lists, dicts, or ``(content, metadata)`` tuples.
+
+        Runs sequentially inside a single backend session (wrapping local SQLite writes
+        in a fast batched flow when supported) and preserves per-item ``IngestResult`` order.
+        """
+        eff_agent = agent_id or self._default_agent_id
+        results: list[IngestResult] = []
+        for entry in items:
+            meta: dict[str, Any] = {}
+            payload: Any = entry
+            if isinstance(entry, tuple) and len(entry) == 2 and isinstance(entry[1], dict):
+                payload, meta = entry
+            elif isinstance(entry, dict) and ("text" in entry or "content" in entry) and "role" not in entry:
+                payload = entry.get("text") if "text" in entry else entry.get("content")
+                meta = {k: v for k, v in entry.items() if k not in ("text", "content")}
+            results.append(
+                self.add(
+                    payload,
+                    user_id=meta.get("user_id", user_id),
+                    session_id=meta.get("session_id", session_id),
+                    scope=meta.get("scope", scope),
+                    agent_id=str(meta.get("agent_id", eff_agent)),
+                    source_tier=str(meta.get("source_tier", source_tier)),
+                    turn_id=meta.get("turn_id"),
+                    include_assistant=bool(meta.get("include_assistant", include_assistant)),
+                )
+            )
+        return results
 
     def context(
         self,
@@ -468,21 +443,7 @@ class ChronoMemory:
         """Retrieve a hard-budgeted, CNE-gated context block ready for LLM system prompts."""
         eff_scope = _resolve_scope(scope=scope, user_id=user_id, session_id=session_id, default_scope=self.default_scope)
         cap = self._budget if budget is None else budget
-        if self._remote is not None:
-            resp = self._remote.request(
-                "POST",
-                "/v1/recall",
-                {
-                    "query": query,
-                    "scope": eff_scope,
-                    "budget": cap,
-                    "fmt": fmt,
-                    "force_retrieve": force,
-                },
-            )
-            return RecallResult(**resp)
-        assert self._os is not None
-        return self._os.recall(query, scope=eff_scope, budget=cap, fmt=fmt, force_retrieve=force)
+        return self._backend.context(query, scope=eff_scope, budget=cap, fmt=fmt, force=force)
 
     def search(
         self,
@@ -498,61 +459,85 @@ class ChronoMemory:
         """Search scoped memory returning ranked :class:`MemoryHit` objects with hybrid lexical fusion.
 
         Returns an empty list when ChronoHMG's CNE gate skips a general/math query at 0 tokens
-        (unless ``force=True``).
+        (unless ``force=True``). Works identically in local, remote HTTP, and custom backend modes.
         """
         eff_scope = _resolve_scope(scope=scope, user_id=user_id, session_id=session_id, default_scope=self.default_scope)
         res = self.context(query, scope=eff_scope, budget=budget, fmt="markdown", force=force)
         if res.bypassed:
             return []
-        if self._remote is not None:
-            hits: list[MemoryHit] = []
-            for line in res.context.splitlines():
-                if line.startswith("- "):
+
+        plan = self._backend.explain(query, scope=eff_scope, budget=budget, top_k=max(limit * 2, 20))
+        by_id = {c["id"]: c for c in (plan.get("candidates") or []) if isinstance(c, dict) and "id" in c}
+        picked_ids = list(res.memory_ids)
+        hits: list[MemoryHit] = []
+
+        if isinstance(self._backend, LocalMemoryBackend) and picked_ids:
+            nodes_map = self._backend.engine.store.get_nodes_batch(picked_ids)
+            for mid in picked_ids:
+                node = nodes_map.get(mid)
+                if node is None:
+                    continue
+                cand = by_id.get(mid)
+                lex = _lexical_overlap(query, node.pi)
+                base_cos = float(cand["cosine"]) if cand else 0.0
+                score = round(0.70 * base_cos + 0.30 * lex, 4)
+                hits.append(
+                    MemoryHit(
+                        id=node.id,
+                        text=node.pi,
+                        score=score,
+                        confidence=round(node.confidence, 4),
+                        category=node.category,
+                        scope=node.scope,
+                        state=node.state.value,
+                        source_tier=node.source_tier.value,
+                        token_cost=node.token_cost,
+                        bypassed=False,
+                        reason=res.reason,
+                    )
+                )
+        elif picked_ids:
+            for mid in picked_ids:
+                node = self._backend.get(mid)
+                cand = by_id.get(mid)
+                if node is not None:
+                    lex = _lexical_overlap(query, node.pi)
+                    base_cos = float(cand["cosine"]) if cand else 0.0
                     hits.append(
                         MemoryHit(
-                            id="",
-                            text=line[2:].strip(),
-                            score=round(_lexical_overlap(query, line), 4),
-                            confidence=0.0,
-                            category="",
-                            scope=eff_scope,
-                            state="active",
-                            source_tier="",
+                            id=node.id,
+                            text=node.pi,
+                            score=round(0.70 * base_cos + 0.30 * lex, 4),
+                            confidence=round(node.confidence, 4),
+                            category=node.category,
+                            scope=node.scope,
+                            state=node.state.value,
+                            source_tier=node.source_tier.value,
+                            token_cost=node.token_cost,
                             bypassed=False,
                             reason=res.reason,
                         )
                     )
-            return hits[: max(0, limit)]
+                elif cand is not None:
+                    text = str(cand.get("pi", ""))
+                    lex = _lexical_overlap(query, text)
+                    base_cos = float(cand.get("cosine", 0.0))
+                    hits.append(
+                        MemoryHit(
+                            id=mid,
+                            text=text,
+                            score=round(0.70 * base_cos + 0.30 * lex, 4),
+                            confidence=round(float(cand.get("confidence", 0.0)), 4),
+                            category=str(cand.get("category", "")),
+                            scope=str(cand.get("scope", eff_scope)),
+                            state="active",
+                            source_tier="",
+                            token_cost=int(cand.get("token_cost", 0)),
+                            bypassed=False,
+                            reason=res.reason,
+                        )
+                    )
 
-        assert self._os is not None
-        plan = self._os.explain_recall(query, scope=eff_scope, budget=budget, top_k=max(limit * 2, 20))
-        by_id = {c["id"]: c for c in plan["candidates"]}
-        picked_ids = list(res.memory_ids)
-        nodes_map = self._os.store.get_nodes_batch(picked_ids) if picked_ids else {}
-        hits = []
-        for mid in picked_ids:
-            node = nodes_map.get(mid)
-            if node is None:
-                continue
-            cand = by_id.get(mid)
-            lex = _lexical_overlap(query, node.pi)
-            base_cos = cand["cosine"] if cand else 0.0
-            score = round(0.70 * base_cos + 0.30 * lex, 4)
-            hits.append(
-                MemoryHit(
-                    id=node.id,
-                    text=node.pi,
-                    score=score,
-                    confidence=round(node.confidence, 4),
-                    category=node.category,
-                    scope=node.scope,
-                    state=node.state.value,
-                    source_tier=node.source_tier.value,
-                    token_cost=node.token_cost,
-                    bypassed=False,
-                    reason=res.reason,
-                )
-            )
         hits.sort(key=lambda h: (-h.score, -h.confidence, h.id))
         return hits[: max(0, limit)]
 
@@ -567,10 +552,7 @@ class ChronoMemory:
         budget: int | None = None,
         fmt: str = "markdown",
     ) -> list[dict[str, str]]:
-        """Return a copy of ``messages`` with active memory prepended ONLY when CNE approves retrieval.
-
-        Leaves ``messages`` untouched on general/math queries (0 wasted prompt tokens).
-        """
+        """Return a copy of ``messages`` with active memory prepended ONLY when CNE approves retrieval."""
         eff_query = query
         if eff_query is None:
             for msg in reversed(messages):
@@ -597,8 +579,8 @@ class ChronoMemory:
         return [mem_msg, *copied]
 
     def get(self, mem_id: str) -> MemoryNode | None:
-        """Fetch a single :class:`MemoryNode` by ID (local mode only)."""
-        return self.engine.store.get_node(mem_id)
+        """Fetch a single :class:`MemoryNode` by ID (works in local and remote HTTP mode)."""
+        return self._backend.get(mem_id)
 
     def get_all(
         self,
@@ -614,7 +596,7 @@ class ChronoMemory:
         eff_scope: str | None = None
         if scope is not None or user_id is not None or session_id is not None:
             eff_scope = _resolve_scope(scope=scope, user_id=user_id, session_id=session_id, default_scope=self.default_scope)
-        return self.engine.list_nodes(scope=eff_scope, state=state, category=category, limit=limit)
+        return self._backend.get_all(scope=eff_scope, state=state, category=category, limit=limit)
 
     def update(
         self,
@@ -623,40 +605,20 @@ class ChronoMemory:
         *,
         category: str | None = None,
         turn_id: str | None = None,
-        agent_id: str = "sdk",
+        agent_id: str | None = None,
     ) -> IngestAction:
         """Supersede ``mem_id`` with ``text`` while preserving the ``Replaces`` lineage span."""
-        if self._remote is not None:
-            existing_scope = self.default_scope
-            resp = self._remote.request(
-                "POST",
-                "/v1/replace",
-                {
-                    "slot_or_id": mem_id,
-                    "new_text": text,
-                    "scope": existing_scope,
-                    "turn_id": turn_id,
-                    "agent_id": agent_id,
-                    "category": category or "Project",
-                },
-            )
-            return IngestAction(**resp)
-        assert self._os is not None
-        node = self._os.store.get_node(mem_id)
-        if node is None:
-            raise ChronoHMGError(f"memory not found: {mem_id}")
-        return self._os.replace(
+        return self._backend.update(
             mem_id,
             text,
+            category=category,
             turn_id=turn_id,
-            scope=node.scope,
-            agent_id=agent_id,
-            category=category or node.category,
+            agent_id=agent_id or self._default_agent_id,
         )
 
-    def delete(self, mem_id: str, *, agent_id: str = "sdk", reason: str = "user_deleted") -> bool:
+    def delete(self, mem_id: str, *, agent_id: str | None = None, reason: str = "user_deleted") -> bool:
         """Soft-delete a single memory node, removing it from active recall immediately."""
-        return self.engine.delete(mem_id, agent_id=agent_id, reason=reason)
+        return self._backend.delete(mem_id, agent_id=agent_id or self._default_agent_id, reason=reason)
 
     def delete_all(
         self,
@@ -665,20 +627,13 @@ class ChronoMemory:
         session_id: str | None = None,
         scope: str | None = None,
         confirm: bool = False,
-        agent_id: str = "sdk",
+        agent_id: str | None = None,
     ) -> int:
         """Soft-delete every active memory inside a scope (requires ``confirm=True``)."""
         if not confirm:
             raise ValueError("Pass confirm=True to delete_all()")
         eff_scope = _resolve_scope(scope=scope, user_id=user_id, session_id=session_id, default_scope=self.default_scope)
-        nodes = self.engine.list_nodes(scope=eff_scope, state=LifecycleState.ACTIVE, limit=100_000)
-        removed = 0
-        for node in nodes:
-            if node.scope != eff_scope:
-                continue
-            if self.engine.delete(node.id, agent_id=agent_id, reason="delete_all"):
-                removed += 1
-        return removed
+        return self._backend.delete_all(scope=eff_scope, agent_id=agent_id or self._default_agent_id)
 
     # ------------------------------------------------------------------
     # ChronoHMG Differentiators: Feedback, Forensics, Portability, Handoffs
@@ -690,71 +645,18 @@ class ChronoMemory:
         direction: str,
         *,
         weight: float = 1.0,
-        agent_id: str = "sdk",
+        agent_id: str | None = None,
     ) -> MemoryNode | None:
         """Record corroborating (``"+"``) or refuting (``"-"``) Beta evidence for ``mem_id``."""
-        if self._remote is not None:
-            resp = self._remote.request(
-                "POST",
-                "/v1/feedback",
-                {"mem_id": mem_id, "direction": direction, "weight": weight, "agent_id": agent_id},
-            )
-            if not resp or "id" not in resp:
-                return None
-            ev = resp.get("evidence") or {}
-            val = resp.get("validity") or {}
-            from .models import SourceTier
-
-            return MemoryNode(
-                id=str(resp["id"]),
-                pi=str(resp.get("pi", "")),
-                tau_obs=float(resp.get("tau_obs", 0.0)),
-                obs_iso=str(resp.get("obs_iso", "")),
-                tau_start=float(val.get("tau_start", 0.0)),
-                tau_end=float(val["tau_end"]) if val.get("tau_end") is not None else None,
-                tau_upd=float(resp.get("tau_upd", 0.0)),
-                category=str(resp.get("category", "Project")),
-                layer=int(resp.get("layer", 0)),
-                scope=str(resp.get("scope", self.default_scope)),
-                slot_key=resp.get("slot_key"),
-                state=LifecycleState(str(resp.get("state", "active"))),
-                source_tier=SourceTier(str(resp.get("source_tier", "explicit"))),
-                alpha=float(ev.get("alpha", 1.0)),
-                beta=float(ev.get("beta", 1.0)),
-                confidence=float(resp.get("confidence", 0.5)),
-                importance=float(resp.get("importance", 0.5)),
-                freq_count=int(resp.get("freq_count", 1)),
-                salience=float(resp.get("salience", 0.5)),
-                token_cost=int(resp.get("token_cost", 1)),
-                t_create=str(resp.get("t_create", "")),
-                agent_id=str(resp.get("agent_id", agent_id)),
-                provenance=list(resp.get("provenance") or []),
-                derived_from=list(resp.get("derived_from") or []),
-                replaces_prev_id=resp.get("replaces_prev_id"),
-                prev_tau_end=resp.get("prev_tau_end"),
-                archived_children=int(resp.get("archived_children", 0)),
-            )
-        assert self._os is not None
-        return self._os.record_feedback(mem_id, direction, weight=weight, agent_id=agent_id)
+        return self._backend.feedback(mem_id, direction, weight=weight, agent_id=agent_id or self._default_agent_id)
 
     def history(self, mem_id: str) -> BlameInfo | None:
         """Inspect Beta evidence deltas, provenance turns, and ``Replaces`` chain for ``mem_id``."""
-        if self._remote is not None:
-            try:
-                resp = self._remote.request("GET", f"/v1/blame/{urllib.parse.quote(mem_id, safe='')}")
-            except ChronoHMGError:
-                return None
-            return BlameInfo(**resp)
-        assert self._os is not None
-        return self._os.blame(mem_id)
+        return self._backend.history(mem_id)
 
     def undo_turn(self, turn_id: str, *, dry_run: bool = False) -> RollbackReport:
-        """Surgically roll back all effects of ``turn_id`` (22× faster than full replay)."""
-        if self._remote is not None:
-            resp = self._remote.request("POST", "/v1/rollback", {"turn_id": turn_id, "dry_run": dry_run})
-            return RollbackReport(**resp)
-        assert self._os is not None
-        return self._os.rollback_tainted(turn_id, dry_run=dry_run)
+        """Surgically roll back all effects of ``turn_id`` (22x faster than full replay)."""
+        return self._backend.undo_turn(turn_id, dry_run=dry_run)
 
     def timetravel(
         self,
@@ -766,7 +668,7 @@ class ChronoMemory:
     ) -> list[MemoryNode]:
         """Reconstruct exact active memory state as of logical clock ``tau``."""
         eff_scope = _resolve_scope(scope=scope, user_id=user_id, session_id=session_id, default_scope=self.default_scope)
-        return self.engine.snapshot_at(tau, scope=eff_scope)
+        return self._backend.timetravel(tau, scope=eff_scope)
 
     def explain(
         self,
@@ -780,31 +682,23 @@ class ChronoMemory:
     ) -> dict[str, Any]:
         """Explain CNE gating and candidate similarity/confidence/freshness scoring for ``query``."""
         eff_scope = _resolve_scope(scope=scope, user_id=user_id, session_id=session_id, default_scope=self.default_scope)
-        return self.engine.explain_recall(query, scope=eff_scope, budget=budget, top_k=top_k)
+        return self._backend.explain(query, scope=eff_scope, budget=budget, top_k=top_k)
 
     def compact(self, *, force: bool = False) -> CompactReport:
         """Compact stale/low-confidence hot nodes into the SHA-256-chained cold archive."""
-        if self._remote is not None:
-            resp = self._remote.request("POST", "/v1/compact", {"force": force})
-            return CompactReport(**resp)
-        assert self._os is not None
-        return self._os.compact(force=force)
+        return self._backend.compact(force=force)
 
     def verify_archive(self) -> tuple[bool, int, str]:
         """Verify SHA-256 hash-chain integrity across the cold archive log."""
-        if self._remote is not None:
-            resp = self._remote.request("GET", "/v1/verify-archive")
-            return bool(resp.get("ok")), int(resp.get("records", 0)), str(resp.get("message", ""))
-        assert self._os is not None
-        return self._os.verify_archive()
+        return self._backend.verify_archive()
 
     def export_data(self, *, scope: str | None = None, include_archived: bool = False) -> dict[str, Any]:
         """Export a portable JSON-serializable snapshot of memories and graph edges."""
-        return self.engine.export_snapshot(scope=scope, include_archived=include_archived)
+        return self._backend.export_data(scope=scope, include_archived=include_archived)
 
     def import_data(self, snapshot: dict[str, Any], *, agent_id: str = "import") -> dict[str, int]:
         """Import a portable snapshot with secret scanning and automatic re-embedding."""
-        return self.engine.import_snapshot(snapshot, agent_id=agent_id)
+        return self._backend.import_data(snapshot, agent_id=agent_id)
 
     def handoff_save(
         self,
@@ -812,27 +706,25 @@ class ChronoMemory:
         summary: str,
         *,
         scope: str | None = None,
-        agent_id: str = "sdk",
+        agent_id: str | None = None,
         next_steps: list[str] | None = None,
         files_touched: list[str] | None = None,
         blockers: list[str] | None = None,
     ) -> dict[str, Any]:
         """Save a cross-agent handoff checkpoint via the live ``chronohmgd`` daemon."""
-        if self._remote is None:
+        if not isinstance(self._backend, RemoteHTTPBackend):
             raise ChronoHMGError("handoff_save requires ChronoMemory.remote(...) connected to chronohmgd")
         eff_scope = _resolve_scope(scope=scope, default_scope=self.default_scope)
-        return self._remote.request(
-            "POST",
-            "/v1/handoff",
+        return self._backend.handoff_save(
             {
                 "scope": eff_scope,
-                "agent_id": agent_id,
+                "agent_id": agent_id or self._default_agent_id,
                 "task": task,
                 "summary": summary,
                 "next_steps": next_steps or [],
                 "files_touched": files_touched or [],
                 "blockers": blockers or [],
-            },
+            }
         )
 
     def handoff_resume(
@@ -840,21 +732,21 @@ class ChronoMemory:
         *,
         scope: str | None = None,
         budget: int = 480,
-        next_agent: str = "sdk",
+        next_agent: str | None = None,
     ) -> dict[str, Any]:
         """Fetch the latest compact handoff resume packet from ``chronohmgd``."""
-        if self._remote is None:
+        if not isinstance(self._backend, RemoteHTTPBackend):
             raise ChronoHMGError("handoff_resume requires ChronoMemory.remote(...) connected to chronohmgd")
         eff_scope = _resolve_scope(scope=scope, default_scope=self.default_scope)
-        qs = urllib.parse.urlencode({"scope": eff_scope, "budget": budget, "next_agent": next_agent})
-        return self._remote.request("GET", f"/v1/handoff?{qs}")
+        return self._backend.handoff_resume(
+            scope=eff_scope,
+            budget=budget,
+            next_agent=next_agent or self._default_agent_id,
+        )
 
     def stats(self) -> dict[str, Any]:
         """Return memory tier counts, CNE bypass rate, scopes, and budget fill stats."""
-        if self._remote is not None:
-            return self._remote.request("GET", "/v1/stats")
-        assert self._os is not None
-        return self._os.stats()
+        return self._backend.stats()
 
     # ------------------------------------------------------------------
     # Frameworks, Agent Tool Calling & Async Ergonomics

@@ -10,7 +10,7 @@ from __future__ import annotations
 import html
 
 
-def render_brain_ui(*, version: str = "0.4.0") -> str:
+def render_brain_ui(*, version: str = "0.6.0") -> str:
     """Return the complete self-contained HTML5 ChronoHMG Brain Control Center.
 
     Args:
@@ -1406,9 +1406,92 @@ _TEMPLATE = r"""<!DOCTYPE html>
   }
 
   .conf-fill {
+    display: block;
     height: 100%;
     background: var(--ok);
     border-radius: 999px;
+    transition: width 220ms ease;
+  }
+
+  /* Cross-Agent Handoff Timeline Strip */
+  .timeline-strip {
+    margin-top: 16px;
+    padding-top: 14px;
+    border-top: 1px dashed var(--border-strong);
+    display: none;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .timeline-strip.show { display: flex; }
+  .timeline-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .timeline-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    border: 1px solid var(--border-strong);
+    background: var(--surface-elevated);
+    font-size: 11.5px;
+    color: var(--ink-soft);
+  }
+  .timeline-pill.latest {
+    border-color: var(--accent-border);
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-weight: 600;
+  }
+  .timeline-arrow {
+    color: var(--ink-subtle);
+    font-size: 11px;
+  }
+
+  /* Connections Onboarding Grid */
+  .conn-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+    gap: 12px;
+  }
+  .conn-card {
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: var(--surface-elevated);
+    padding: 15px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .conn-card.connected { border-color: rgba(52, 211, 153, 0.34); }
+  .conn-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .conn-title {
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--ink);
+  }
+  .conn-path {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 10.5px;
+    color: var(--ink-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .conn-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-top: auto;
   }
 
   /* Empty States */
@@ -1592,6 +1675,12 @@ _TEMPLATE = r"""<!DOCTYPE html>
         </span>
         <span class="nav-count" id="nav-act-count">0</span>
       </button>
+      <button type="button" class="nav-btn" data-view="connections">
+        <span class="nav-btn-left">
+          <svg class="nav-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 9.5l3-3"/><path d="M5 11l-1.5 1.5a2.1 2.1 0 0 1-3-3L2 8"/><path d="M11 5l1.5-1.5a2.1 2.1 0 0 1 3 3L14 8"/></svg>
+          <span>Connections</span>
+        </span>
+      </button>
       <button type="button" class="nav-btn" data-view="actions">
         <span class="nav-btn-left">
           <svg class="nav-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 5l3 3-3 3"/><path d="M9 11h3"/></svg>
@@ -1652,6 +1741,7 @@ _TEMPLATE = r"""<!DOCTYPE html>
       <button type="button" class="mobile-tab active" data-view="overview">Overview</button>
       <button type="button" class="mobile-tab" data-view="memories">Memories</button>
       <button type="button" class="mobile-tab" data-view="activity">Activity</button>
+      <button type="button" class="mobile-tab" data-view="connections">Connect</button>
       <button type="button" class="mobile-tab" data-view="actions">Workbench</button>
       <button type="button" class="mobile-tab" id="mobile-theme-btn">Theme</button>
     </div>
@@ -1777,6 +1867,11 @@ _TEMPLATE = r"""<!DOCTYPE html>
           </div>
 
           <pre class="prompt-preview" id="ho-prompt-preview"></pre>
+
+          <div class="timeline-strip" id="handoff-timeline-strip">
+            <div class="meta-label" style="margin-bottom:0;">Cross-agent handoff timeline</div>
+            <div class="timeline-row" id="handoff-timeline-row"></div>
+          </div>
         </article>
 
         <!-- Clean 4-Metric Strip -->
@@ -1906,7 +2001,22 @@ _TEMPLATE = r"""<!DOCTYPE html>
         </div>
       </section>
 
-      <!-- VIEW 4: WORKBENCH -->
+      <!-- VIEW 4: CONNECTIONS (One-Click Connect / Disconnect Onboarding) -->
+      <section class="view" id="view-connections" aria-label="Connections">
+        <div class="panel">
+          <div class="panel-head">
+            <div>
+              <h3 class="panel-title">Connect Coding Agents</h3>
+              <p class="panel-sub">Safely merges only the ChronoHMG entry with an automatic <span class="mono">.chronohmg.bak</span> backup. Corrupt JSON files are never overwritten.</p>
+            </div>
+            <button type="button" class="btn btn-sm" id="conn-refresh-btn">Scan Disk</button>
+          </div>
+          <div class="conn-grid" id="conn-grid"></div>
+          <div class="output-box" id="conn-out" style="display:none;"></div>
+        </div>
+      </section>
+
+      <!-- VIEW 5: WORKBENCH -->
       <section class="view" id="view-actions" aria-label="Workbench">
         <div class="panel">
           <div class="panel-head">
@@ -1998,6 +2108,8 @@ _TEMPLATE = r"""<!DOCTYPE html>
     opFilter: 'all',
     live: true,
     timer: null,
+    sseAbort: null,
+    sseConnected: false,
     qhoAgent: 'cursor',
     selectedTier: 'explicit',
     forceRetrieve: false,
@@ -2007,6 +2119,8 @@ _TEMPLATE = r"""<!DOCTYPE html>
     scopes: ['repo:chronohmg', 'global'],
     agents: [],
     configuredClients: [],
+    clientStatuses: [],
+    timeline: [],
     stats: null,
     events: [],
     vaultNodes: []
@@ -2062,20 +2176,56 @@ _TEMPLATE = r"""<!DOCTYPE html>
     var op = String(ev.op || ev.kind || '').toUpperCase();
     var mDrop = raw.match(/^I=[\d.]+<[\d.]+\s*(.*)$/);
     if (op === 'DROP' && mDrop) {
-      return { title: 'Skipped low-confidence note · ' + (mDrop[1] || 'below threshold'), badge: 'Below threshold', badgeCls: 'chip', raw: raw };
+      return { title: mDrop[1] || 'Low-confidence note ignored', badge: 'Dropped', badgeCls: 'chip', raw: raw };
     }
     var mTok = raw.match(/^0\s*tok:\s*(.*)$/i);
     if ((op === 'CNE_BYPASS' || ev.bypassed) && mTok) {
-      return { title: 'Answered with 0 tokens · ' + (mTok[1] || 'general query'), badge: '0 tokens · skipped', badgeCls: 'chip ok', raw: raw };
+      return { title: mTok[1] || 'General query skipped', badge: '0 tokens · skipped', badgeCls: 'chip ok', raw: raw };
     }
     if (raw.toLowerCase().indexOf('secret_blocked') !== -1) {
       return { title: 'Blocked secret before saving to disk', badge: 'Secret blocked', badgeCls: 'chip bad', raw: raw };
     }
+    var mPref = raw.match(/^(activated|dropped|staged|corroborated|contradicted|replaced|forked|redacted|deleted):\s*(.*)$/i);
+    if (mPref) {
+      var tag = mPref[1].toLowerCase();
+      var body = mPref[2] || raw;
+      var badgeMap = {
+        activated: ['Saved', 'chip ok'],
+        corroborated: ['Reinforced', 'chip ok'],
+        replaced: ['Replaced', 'chip accent'],
+        forked: ['Scoped fork', 'chip accent'],
+        staged: ['Staged', 'chip warn'],
+        contradicted: ['Contradicted', 'chip warn'],
+        redacted: ['Masked', 'chip bad'],
+        dropped: ['Dropped', 'chip'],
+        deleted: ['Deleted', 'chip']
+      };
+      var pair = badgeMap[tag] || [tag, 'chip'];
+      return { title: body, badge: pair[0], badgeCls: pair[1], raw: raw };
+    }
     if (op === 'HANDOFF_SAVE') {
-      return { title: 'Saved handoff · ' + raw, badge: 'Handoff', badgeCls: 'chip accent', raw: raw };
+      return { title: raw, badge: 'Handoff', badgeCls: 'chip accent', raw: raw };
     }
     if (op === 'HANDOFF_RESUME') {
-      return { title: 'Resumed checkpoint · ' + raw, badge: 'Resumed', badgeCls: 'chip', raw: raw };
+      return { title: raw, badge: 'Resumed', badgeCls: 'chip', raw: raw };
+    }
+    if (op === 'FEEDBACK') {
+      return { title: raw, badge: 'Feedback', badgeCls: 'chip ok', raw: raw };
+    }
+    if (op === 'REPLACE') {
+      return { title: raw, badge: 'Replaced', badgeCls: 'chip accent', raw: raw };
+    }
+    if (op === 'ROLLBACK') {
+      return { title: raw, badge: 'Rollback', badgeCls: 'chip warn', raw: raw };
+    }
+    if (op === 'COMPACT') {
+      return { title: raw, badge: 'Compacted', badgeCls: 'chip', raw: raw };
+    }
+    if (op === 'SYNC') {
+      return { title: raw, badge: 'Synced', badgeCls: 'chip ok', raw: raw };
+    }
+    if (op === 'DELETE') {
+      return { title: raw, badge: 'Deleted', badgeCls: 'chip', raw: raw };
     }
     return { title: raw, badge: ev.bypassed ? '0 tokens · skipped' : '', badgeCls: ev.bypassed ? 'chip ok' : '', raw: raw };
   }
@@ -2152,7 +2302,7 @@ _TEMPLATE = r"""<!DOCTYPE html>
   /* View Switching */
   function setView(view) {
     state.view = view;
-    var titles = { overview: 'Overview', memories: 'Memories', activity: 'Activity', actions: 'Workbench' };
+    var titles = { overview: 'Overview', memories: 'Memories', activity: 'Activity', connections: 'Connections', actions: 'Workbench' };
     document.getElementById('page-title').textContent = titles[view] || 'Overview';
     var views = document.querySelectorAll('.view');
     for (var i = 0; i < views.length; i++) {
@@ -2163,7 +2313,111 @@ _TEMPLATE = r"""<!DOCTYPE html>
       navs[j].classList.toggle('active', navs[j].getAttribute('data-view') === view);
     }
     if (view === 'memories') loadVault();
+    if (view === 'connections') loadConnections();
     if (view === 'actions') renderSystemInfo();
+  }
+
+  /* Cross-Agent Handoff Timeline Strip */
+  function renderTimeline() {
+    var strip = document.getElementById('handoff-timeline-strip');
+    var row = document.getElementById('handoff-timeline-row');
+    clearEl(row);
+    var items = state.timeline || [];
+    if (!items.length) {
+      strip.classList.remove('show');
+      return;
+    }
+    strip.classList.add('show');
+    items.forEach(function (item, idx) {
+      var isLast = idx === items.length - 1;
+      var pill = el('span', 'timeline-pill' + (isLast ? ' latest' : ''), prettyAgent(item.agent_id) + (item.updated_iso ? ' · ' + relTime(item.updated_iso) : ''));
+      if (item.task) pill.title = item.task + (item.scope ? ' (' + item.scope + ')' : '');
+      row.appendChild(pill);
+      if (!isLast) row.appendChild(el('span', 'timeline-arrow', '→'));
+    });
+  }
+
+  /* One-Click Connect / Disconnect Onboarding */
+  function loadConnections() {
+    apiFetch('/v1/clients')
+      .then(function (d) {
+        state.clientStatuses = Array.isArray(d.clients) ? d.clients : [];
+        renderConnections();
+      })
+      .catch(function (e) { toast('Failed to scan agents: ' + e.message, 'err'); });
+  }
+
+  function runClientAction(target, action, dryRun) {
+    var out = document.getElementById('conn-out');
+    out.style.display = 'block';
+    out.className = 'output-box';
+    out.textContent = (dryRun ? 'Previewing ' : 'Applying ') + action + ' for ' + target + '...';
+    apiFetch('/v1/clients/' + action, {
+      method: 'POST',
+      body: JSON.stringify({ targets: [target], dry_run: dryRun, probe_mcp: false })
+    }).then(function (rep) {
+      var info = (rep.clients && rep.clients[target]) || {};
+      var lines = [
+        target + ' -> ' + (info.status || 'done'),
+        'Path: ' + (info.path || ''),
+        info.backup ? ('Backup: ' + info.backup) : 'Backup: (none needed)'
+      ];
+      if (info.error) lines.push('Error: ' + info.error);
+      out.className = rep.ok ? 'output-box' : 'output-box err';
+      out.textContent = lines.join('\n');
+      if (!dryRun) {
+        toast((action === 'connect' ? 'Connected ' : 'Disconnected ') + target + '.', rep.ok ? 'ok' : 'err');
+        loadConnections();
+        poll();
+      }
+    }).catch(function (err) {
+      out.className = 'output-box err';
+      out.textContent = err.message;
+    });
+  }
+
+  function renderConnections() {
+    var grid = document.getElementById('conn-grid');
+    clearEl(grid);
+    var items = state.clientStatuses || [];
+    if (!items.length) {
+      grid.appendChild(el('div', 'empty-state', 'Click "Scan Disk" to inspect installed coding agents.'));
+      return;
+    }
+    items.forEach(function (c) {
+      var card = el('div', 'conn-card' + (c.connected ? ' connected' : ''));
+      var head = el('div', 'conn-head');
+      head.appendChild(el('span', 'conn-title', c.label || c.target));
+      var badgeCls = c.corrupt ? 'chip bad' : (c.connected ? 'chip ok' : 'chip');
+      var badgeTxt = c.corrupt ? 'Config error' : (c.connected ? 'Connected' : 'Not linked');
+      head.appendChild(el('span', badgeCls, badgeTxt));
+      card.appendChild(head);
+      var pathEl = el('div', 'conn-path', c.path || '');
+      if (c.path) pathEl.title = c.path;
+      card.appendChild(pathEl);
+
+      var actions = el('div', 'conn-actions');
+      var previewBtn = el('button', 'btn btn-sm btn-ghost', 'Preview');
+      previewBtn.type = 'button';
+      previewBtn.addEventListener('click', function () {
+        runClientAction(c.target, c.connected ? 'disconnect' : 'connect', true);
+      });
+      actions.appendChild(previewBtn);
+
+      if (c.connected) {
+        var discBtn = el('button', 'btn btn-sm', 'Disconnect');
+        discBtn.type = 'button';
+        discBtn.addEventListener('click', function () { runClientAction(c.target, 'disconnect', false); });
+        actions.appendChild(discBtn);
+      } else {
+        var connBtn = el('button', 'btn btn-sm btn-primary', 'Connect');
+        connBtn.type = 'button';
+        connBtn.addEventListener('click', function () { runClientAction(c.target, 'connect', false); });
+        actions.appendChild(connBtn);
+      }
+      card.appendChild(actions);
+      grid.appendChild(card);
+    });
   }
 
   /* Theme */
@@ -2728,14 +2982,30 @@ _TEMPLATE = r"""<!DOCTYPE html>
     ].join('\n');
   }
 
-  /* Polling */
+  /* Polling + Real-Time SSE Stream (/v1/stream) */
+  function updateLiveLabel() {
+    var lbl = document.getElementById('live-label');
+    var dot = document.getElementById('live-dot');
+    if (!state.live) {
+      lbl.textContent = 'Paused';
+      dot.className = 'dot paused';
+    } else if (state.sseConnected) {
+      lbl.textContent = 'Live · SSE';
+      dot.className = 'dot live';
+    } else {
+      lbl.textContent = 'Live';
+      dot.className = 'dot live';
+    }
+  }
+
   function poll() {
     Promise.all([
       apiFetch('/v1/stats'),
       apiFetch('/v1/agents'),
       apiFetch('/v1/events?limit=60'),
       apiFetch('/v1/scopes'),
-      apiFetch('/v1/handoff?scope=' + encodeURIComponent(state.scope) + '&budget=480&track=0')
+      apiFetch('/v1/handoff?scope=' + encodeURIComponent(state.scope) + '&budget=480&track=0'),
+      apiFetch('/v1/handoff/timeline?limit=8&scope=' + encodeURIComponent(state.scope))
     ]).then(function (res) {
       document.getElementById('auth-bar').classList.remove('show');
       renderStats(res[0]);
@@ -2747,19 +3017,79 @@ _TEMPLATE = r"""<!DOCTYPE html>
       Object.keys(scopeObj).forEach(function (s) { if (merged.indexOf(s) === -1) merged.push(s); });
       if (merged.indexOf(state.scope) === -1) merged.unshift(state.scope);
       state.scopes = merged;
+      state.timeline = (res[5] && Array.isArray(res[5].timeline)) ? res[5].timeline : [];
 
       renderSidebarAgents();
       renderHandoff(res[4]);
+      renderTimeline();
       renderActivityLists();
       renderScopeMenu(document.getElementById('scope-search').value);
       if (state.view === 'actions') renderSystemInfo();
     }).catch(function () {});
   }
 
+  function stopSSE() {
+    if (state.sseAbort) {
+      try { state.sseAbort.abort(); } catch (e) {}
+      state.sseAbort = null;
+    }
+    state.sseConnected = false;
+    updateLiveLabel();
+  }
+
+  function startSSE() {
+    stopSSE();
+    if (!state.live || !window.fetch || !window.TextDecoder) return;
+    var ctrl = new AbortController();
+    state.sseAbort = ctrl;
+    var headers = { 'X-ChronoHMG-Agent': 'web-ui' };
+    if (state.token) headers['Authorization'] = 'Bearer ' + state.token;
+
+    fetch('/v1/stream', { headers: headers, signal: ctrl.signal })
+      .then(function (resp) {
+        if (!resp.ok || !resp.body) throw new Error('SSE unavailable');
+        state.sseConnected = true;
+        updateLiveLabel();
+        var reader = resp.body.getReader();
+        var decoder = new TextDecoder('utf-8');
+        var buf = '';
+        function pump() {
+          return reader.read().then(function (chunk) {
+            if (chunk.done) throw new Error('SSE closed');
+            buf += decoder.decode(chunk.value, { stream: true });
+            var parts = buf.split('\n\n');
+            buf = parts.pop() || '';
+            parts.forEach(function (block) {
+              if (!block || block.charAt(0) === ':') return;
+              if (block.indexOf('event: activity') !== -1 ||
+                  block.indexOf('event: handoff') !== -1 ||
+                  block.indexOf('event: clients') !== -1 ||
+                  block.indexOf('event: update') !== -1) {
+                poll();
+              }
+            });
+            return pump();
+          });
+        }
+        return pump();
+      })
+      .catch(function () {
+        if (state.sseAbort === ctrl) {
+          state.sseConnected = false;
+          updateLiveLabel();
+          if (state.live) {
+            window.setTimeout(function () { if (state.live) startSSE(); }, 4000);
+          }
+        }
+      });
+  }
+
   function startPolling() {
     window.clearInterval(state.timer);
+    stopSSE();
     if (!state.live) return;
-    state.timer = window.setInterval(poll, 2200);
+    startSSE();
+    state.timer = window.setInterval(poll, 4500);
   }
 
   /* Command Palette (Ctrl/Cmd + K) */
@@ -2768,6 +3098,7 @@ _TEMPLATE = r"""<!DOCTYPE html>
       { title: 'Go to Overview', cat: 'Navigation', run: function () { setView('overview'); } },
       { title: 'Go to Memory Vault', cat: 'Navigation', run: function () { setView('memories'); } },
       { title: 'Go to Activity Journal', cat: 'Navigation', run: function () { setView('activity'); } },
+      { title: 'Go to Connections (Connect Agents)', cat: 'Navigation', run: function () { setView('connections'); } },
       { title: 'Go to Workbench', cat: 'Navigation', run: function () { setView('actions'); } },
       { title: 'Copy Resume Prompt', cat: 'Handoff', run: function () { copyText(state.lastPrompt, 'Resume prompt copied.'); } },
       { title: 'Optimize Storage (Compact)', cat: 'System', run: runCompact },
@@ -2897,10 +3228,10 @@ _TEMPLATE = r"""<!DOCTYPE html>
   document.getElementById('live-toggle').addEventListener('click', function () {
     state.live = !state.live;
     this.setAttribute('aria-pressed', state.live ? 'true' : 'false');
-    document.getElementById('live-label').textContent = state.live ? 'Live' : 'Paused';
-    document.getElementById('live-dot').className = 'dot ' + (state.live ? 'live' : 'paused');
+    updateLiveLabel();
     startPolling();
   });
+  document.getElementById('conn-refresh-btn').addEventListener('click', loadConnections);
 
   document.getElementById('compact-btn').addEventListener('click', runCompact);
   document.getElementById('refresh-btn').addEventListener('click', poll);

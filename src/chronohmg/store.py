@@ -103,6 +103,46 @@ CREATE TABLE IF NOT EXISTS events (
     scope    TEXT NOT NULL,
     summary  TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS daemon_counters (
+    key   TEXT PRIMARY KEY,
+    value REAL NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS daemon_agents (
+    agent_id        TEXT PRIMARY KEY,
+    last_seen_ts    REAL NOT NULL,
+    last_seen_iso   TEXT NOT NULL,
+    last_op         TEXT NOT NULL,
+    last_scope      TEXT NOT NULL,
+    ingest_count    INTEGER NOT NULL DEFAULT 0,
+    recall_count    INTEGER NOT NULL DEFAULT 0,
+    handoff_saves   INTEGER NOT NULL DEFAULT 0,
+    handoff_resumes INTEGER NOT NULL DEFAULT 0,
+    feedback_count  INTEGER NOT NULL DEFAULT 0,
+    replace_count   INTEGER NOT NULL DEFAULT 0,
+    rollback_count  INTEGER NOT NULL DEFAULT 0,
+    sync_count      INTEGER NOT NULL DEFAULT 0,
+    compact_count   INTEGER NOT NULL DEFAULT 0,
+    tokens_used     INTEGER NOT NULL DEFAULT 0,
+    bypass_count    INTEGER NOT NULL DEFAULT 0,
+    error_count     INTEGER NOT NULL DEFAULT 0,
+    last_latency_ms REAL NOT NULL DEFAULT 0.0
+);
+
+CREATE TABLE IF NOT EXISTS handoff_history (
+    id                 INTEGER PRIMARY KEY AUTOINCREMENT,
+    scope              TEXT NOT NULL,
+    agent_id           TEXT NOT NULL,
+    task               TEXT NOT NULL,
+    summary            TEXT NOT NULL,
+    next_steps_json    TEXT NOT NULL DEFAULT '[]',
+    files_touched_json TEXT NOT NULL DEFAULT '[]',
+    blockers_json      TEXT NOT NULL DEFAULT '[]',
+    updated_iso        TEXT NOT NULL,
+    logical_clock      REAL NOT NULL DEFAULT 0.0
+);
+CREATE INDEX IF NOT EXISTS idx_ho_scope ON handoff_history(scope, id);
 """
 
 
@@ -727,6 +767,149 @@ class HMGStore:
                 "SELECT * FROM events ORDER BY ev_id DESC LIMIT ?", (limit,)
             ).fetchall()
             return [dict(r) for r in reversed(rows)]
+
+    # --- Daemon Telemetry & Handoff History Persistence (v0.6.0, additive) ---
+
+    def load_daemon_counters(self) -> dict[str, float]:
+        """Load persisted kernel/daemon counters from ``daemon_counters``."""
+        with self._lock:
+            rows = self._conn.execute("SELECT key, value FROM daemon_counters").fetchall()
+            return {str(r["key"]): float(r["value"]) for r in rows}
+
+    def save_daemon_counters(self, counters: dict[str, float | int]) -> None:
+        """Persist kernel/daemon counters atomically into ``daemon_counters``."""
+        if not counters:
+            return
+        with self._lock:
+            self._conn.executemany(
+                "INSERT INTO daemon_counters(key, value) VALUES (?, ?) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                [(str(k), float(v)) for k, v in counters.items()],
+            )
+            self._maybe_commit()
+
+    def load_daemon_agents(self) -> list[dict[str, Any]]:
+        """Load persisted per-agent telemetry ordered by most recently seen first."""
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM daemon_agents ORDER BY last_seen_ts DESC"
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def upsert_daemon_agent(self, agent: dict[str, Any]) -> None:
+        """Insert or update one agent's persisted telemetry row."""
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT INTO daemon_agents(
+                    agent_id, last_seen_ts, last_seen_iso, last_op, last_scope,
+                    ingest_count, recall_count, handoff_saves, handoff_resumes,
+                    feedback_count, replace_count, rollback_count, sync_count,
+                    compact_count, tokens_used, bypass_count, error_count, last_latency_ms
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(agent_id) DO UPDATE SET
+                    last_seen_ts = excluded.last_seen_ts,
+                    last_seen_iso = excluded.last_seen_iso,
+                    last_op = excluded.last_op,
+                    last_scope = excluded.last_scope,
+                    ingest_count = excluded.ingest_count,
+                    recall_count = excluded.recall_count,
+                    handoff_saves = excluded.handoff_saves,
+                    handoff_resumes = excluded.handoff_resumes,
+                    feedback_count = excluded.feedback_count,
+                    replace_count = excluded.replace_count,
+                    rollback_count = excluded.rollback_count,
+                    sync_count = excluded.sync_count,
+                    compact_count = excluded.compact_count,
+                    tokens_used = excluded.tokens_used,
+                    bypass_count = excluded.bypass_count,
+                    error_count = excluded.error_count,
+                    last_latency_ms = excluded.last_latency_ms
+                """,
+                (
+                    str(agent["agent_id"]),
+                    float(agent.get("last_seen_ts", 0.0)),
+                    str(agent.get("last_seen_iso", "")),
+                    str(agent.get("last_op", "")),
+                    str(agent.get("last_scope", "global")),
+                    int(agent.get("ingest_count", 0)),
+                    int(agent.get("recall_count", 0)),
+                    int(agent.get("handoff_saves", 0)),
+                    int(agent.get("handoff_resumes", 0)),
+                    int(agent.get("feedback_count", 0)),
+                    int(agent.get("replace_count", 0)),
+                    int(agent.get("rollback_count", 0)),
+                    int(agent.get("sync_count", 0)),
+                    int(agent.get("compact_count", 0)),
+                    int(agent.get("tokens_used", 0)),
+                    int(agent.get("bypass_count", 0)),
+                    int(agent.get("error_count", 0)),
+                    float(agent.get("last_latency_ms", 0.0)),
+                ),
+            )
+            self._maybe_commit()
+
+    def append_handoff_history(self, record: dict[str, Any], *, max_rows: int = 200) -> None:
+        """Append one secret-scanned handoff record to ``handoff_history`` with bounded retention."""
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT INTO handoff_history(
+                    scope, agent_id, task, summary, next_steps_json,
+                    files_touched_json, blockers_json, updated_iso, logical_clock
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    str(record.get("scope", "global")),
+                    str(record.get("agent_id", "cli")),
+                    str(record.get("task", "")),
+                    str(record.get("summary", "")),
+                    json.dumps(list(record.get("next_steps") or []), ensure_ascii=False),
+                    json.dumps(list(record.get("files_touched") or []), ensure_ascii=False),
+                    json.dumps(list(record.get("blockers") or []), ensure_ascii=False),
+                    str(record.get("updated_iso", _utc_now_iso())),
+                    float(record.get("logical_clock", 0.0)),
+                ),
+            )
+            if max_rows > 0:
+                self._conn.execute(
+                    "DELETE FROM handoff_history WHERE id NOT IN "
+                    "(SELECT id FROM handoff_history ORDER BY id DESC LIMIT ?)",
+                    (int(max_rows),),
+                )
+            self._maybe_commit()
+
+    def list_handoff_history(self, limit: int = 30, *, scope: str | None = None) -> list[dict[str, Any]]:
+        """Return recent handoff checkpoints ordered oldest-to-newest for timeline display."""
+        cap = max(1, min(200, int(limit)))
+        with self._lock:
+            if scope:
+                rows = self._conn.execute(
+                    "SELECT * FROM handoff_history WHERE scope = ? ORDER BY id DESC LIMIT ?",
+                    (scope, cap),
+                ).fetchall()
+            else:
+                rows = self._conn.execute(
+                    "SELECT * FROM handoff_history ORDER BY id DESC LIMIT ?",
+                    (cap,),
+                ).fetchall()
+        out: list[dict[str, Any]] = []
+        for r in reversed(rows):
+            out.append(
+                {
+                    "id": int(r["id"]),
+                    "scope": str(r["scope"]),
+                    "agent_id": str(r["agent_id"]),
+                    "task": str(r["task"]),
+                    "summary": str(r["summary"]),
+                    "next_steps": json.loads(r["next_steps_json"]),
+                    "files_touched": json.loads(r["files_touched_json"]),
+                    "blockers": json.loads(r["blockers_json"]),
+                    "updated_iso": str(r["updated_iso"]),
+                    "logical_clock": float(r["logical_clock"]),
+                }
+            )
+        return out
 
     # --- Cold Archive (append-only SHA-256 hash chain) ---
 

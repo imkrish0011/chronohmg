@@ -240,8 +240,18 @@ def test_remote_http_mode_against_ephemeral_daemon(tmp_path):
         ho_res = rem.handoff_resume(scope="repo:web", next_agent="claude-code")
         assert "Deploy check" in ho_res["prompt"]
 
-        with pytest.raises(ChronoHMGError):
-            rem.get(mem_id)  # local-only helper fails loudly in remote mode
+        # v0.6.0 full remote HTTP parity: get(), get_all(), explain(), timetravel(), export/import, delete()
+        fetched = rem.get(mem_id)
+        assert fetched is not None and fetched.id == mem_id
+        assert rem.get("mem_nonexistent_id") is None
+        all_nodes = rem.get_all(scope="repo:web")
+        assert any(n.id == mem_id for n in all_nodes)
+        plan = rem.explain("deploy frontend", scope="repo:web")
+        assert plan["eligible_count"] >= 1
+        snap = rem.export_data(scope="repo:web")
+        assert any(n["id"] == mem_id for n in snap["nodes"])
+        assert rem.delete(mem_id) is True
+        assert rem.get(mem_id).state.value == "archived" or all(n.id != mem_id for n in rem.get_all(scope="repo:web"))
     finally:
         srv.shutdown()
         srv.server_close()

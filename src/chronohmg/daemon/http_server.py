@@ -11,6 +11,7 @@ import logging
 import math
 import os
 from pathlib import Path
+import queue
 import threading
 import time
 from typing import Any
@@ -67,6 +68,7 @@ class DaemonRuntime:
         self.tracker = AgentActivityTracker(
             max_events=daemon_cfg.max_handoff_events,
             checkpoint_path=self.checkpoint_path,
+            store=self.mem.store,
         )
         self._req_lock = threading.Lock()
         self._http_requests = 0
@@ -158,6 +160,10 @@ class DaemonRuntime:
             self._compact_thread.join(timeout=2.0)
             self._compact_thread = None
         if self._owns_mem:
+            try:
+                self.mem.persist_stats()
+            except Exception:  # pragma: no cover
+                pass
             self.mem.close()
 
 
@@ -243,6 +249,50 @@ class _ChronoHandler(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
             self.close_connection = True
         self.runtime.record_request(is_error=(status >= 400))
+
+    def _send_sse_stream(self, *, heartbeat_sec: float = 15.0) -> None:
+        """Stream live Server-Sent Events (``snapshot``, ``activity``, ``handoff``, keepalive)."""
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        self.send_header("Cache-Control", "no-cache, no-store")
+        self.send_header("X-Accel-Buffering", "no")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Connection", "close")
+        self.close_connection = True
+        self.end_headers()
+
+        def _emit(event_name: str, data: dict[str, Any]) -> bool:
+            chunk = f"event: {event_name}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n".encode("utf-8")
+            try:
+                self.wfile.write(chunk)
+                self.wfile.flush()
+                return True
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
+                return False
+
+        sub = self.runtime.tracker.subscribe()
+        try:
+            init_payload = {
+                "stats": self.runtime.stats_payload(),
+                "agents": self.runtime.tracker.list_agents(),
+                "configured_clients": self.runtime.configured_clients(),
+            }
+            if not _emit("snapshot", init_payload):
+                return
+            stop_ev = self.runtime._stop_event
+            while not stop_ev.is_set():
+                try:
+                    msg = sub.get(timeout=min(heartbeat_sec, 1.0))
+                    if not _emit(str(msg.get("type", "update")), dict(msg.get("data") or {})):
+                        return
+                except queue.Empty:
+                    try:
+                        self.wfile.write(b": keepalive\n\n")
+                        self.wfile.flush()
+                    except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
+                        return
+        finally:
+            self.runtime.tracker.unsubscribe(sub)
 
     def _send_html(self, status: int, html: str) -> None:
         body = html.encode("utf-8")
@@ -499,6 +549,67 @@ class _ChronoHandler(BaseHTTPRequestHandler):
                 )
                 return
 
+            if path == "/v1/stream":
+                self._send_sse_stream()
+                return
+
+            if path == "/v1/clients":
+                from .clients import get_client_statuses
+
+                self._send_json(HTTPStatus.OK, {"clients": get_client_statuses()})
+                return
+
+            if path == "/v1/handoff/timeline":
+                try:
+                    limit = max(1, min(100, int(qs.get("limit", ["20"])[0])))
+                except ValueError:
+                    limit = 20
+                scope_filter = qs.get("scope", [None])[0]
+                self._send_json(
+                    HTTPStatus.OK,
+                    {"timeline": self.runtime.tracker.handoff_timeline(limit=limit, scope=scope_filter)},
+                )
+                return
+
+            if path == "/v1/nodes":
+                raw_scope = qs.get("scope", [None])[0]
+                st_filter = qs.get("state", [None])[0]
+                cat_filter = qs.get("category", [None])[0]
+                try:
+                    limit = max(1, min(5000, int(qs.get("limit", ["100"])[0])))
+                except ValueError:
+                    limit = 100
+                layer_raw = qs.get("layer", ["0"])[0]
+                layer_val: int | None = None if layer_raw in ("all", "none", "") else int(layer_raw)
+                nodes = self.runtime.mem.list_nodes(
+                    scope=sanitize_scope(raw_scope) if raw_scope else None,
+                    state=st_filter if (st_filter and st_filter != "all") else None,
+                    category=cat_filter or None,
+                    layer=layer_val,
+                    limit=limit,
+                )
+                self._send_json(HTTPStatus.OK, {"nodes": [n.to_public_dict() for n in nodes]})
+                return
+
+            if path.startswith("/v1/nodes/"):
+                mem_id = unquote(path[len("/v1/nodes/") :]).strip()
+                node = self.runtime.mem.store.get_node(mem_id)
+                if node is None:
+                    self._send_json(HTTPStatus.NOT_FOUND, {"error": f"memory not found: {mem_id}"})
+                    return
+                self._send_json(HTTPStatus.OK, {"node": node.to_public_dict()})
+                return
+
+            if path == "/v1/export":
+                raw_scope = qs.get("scope", [None])[0]
+                inc_arch = qs.get("include_archived", ["0"])[0].strip().lower() in ("1", "true", "yes")
+                snap = self.runtime.mem.export_snapshot(
+                    scope=sanitize_scope(raw_scope) if raw_scope else None,
+                    include_archived=inc_arch,
+                )
+                self._send_json(HTTPStatus.OK, snap)
+                return
+
             if path == "/v1/verify-archive":
                 ok, count, msg = self.runtime.mem.verify_archive()
                 self._send_json(HTTPStatus.OK, {"ok": ok, "records": count, "message": msg})
@@ -507,6 +618,28 @@ class _ChronoHandler(BaseHTTPRequestHandler):
             self._send_json(HTTPStatus.NOT_FOUND, {"error": f"unknown endpoint: {path}"})
         except Exception as exc:
             self._dispatch_error(exc)
+
+    def do_DELETE(self) -> None:  # noqa: N802
+        """Handle authenticated DELETE endpoints (``/v1/nodes/<mem_id>``)."""
+        if not self._authorized():
+            self._send_json(HTTPStatus.UNAUTHORIZED, {"error": "missing or invalid bearer token"}, close_connection=True)
+            return
+        parsed = urlparse(self.path)
+        path = parsed.path
+        qs = parse_qs(parsed.query)
+        if path.startswith("/v1/nodes/"):
+            mem_id = unquote(path[len("/v1/nodes/") :]).strip()
+            agent_id = self._resolve_agent_id(query_val=qs.get("agent_id", [None])[0], default="http")
+            reason = qs.get("reason", ["user_deleted"])[0]
+            removed = self.runtime.mem.delete(mem_id, agent_id=agent_id, reason=reason)
+            if not removed:
+                self._send_json(HTTPStatus.NOT_FOUND, {"error": f"memory not found: {mem_id}"})
+                return
+            self.runtime.tracker.record(agent_id=agent_id, op="delete", scope="global", summary=f"deleted {mem_id}", ok=True)
+            self.runtime.mem.persist_stats()
+            self._send_json(HTTPStatus.OK, {"ok": True, "mem_id": mem_id, "deleted": True})
+            return
+        self._send_json(HTTPStatus.NOT_FOUND, {"error": f"unknown endpoint: {path}"})
 
     def do_POST(self) -> None:  # noqa: N802
         """Handle authenticated JSON POST endpoints (ingest, recall, feedback, replace, rollback, compact, handoff, sync)."""
@@ -563,6 +696,7 @@ class _ChronoHandler(BaseHTTPRequestHandler):
                     latency_ms=(time.perf_counter() - t0) * 1000.0,
                     ok=True,
                 )
+                mem.persist_stats()
                 self._send_json(HTTPStatus.OK, asdict(res))
                 return
 
@@ -591,6 +725,7 @@ class _ChronoHandler(BaseHTTPRequestHandler):
                     latency_ms=res.latency_ms,
                     ok=True,
                 )
+                mem.persist_stats()
                 self._send_json(HTTPStatus.OK, asdict(res))
                 return
 
@@ -633,6 +768,7 @@ class _ChronoHandler(BaseHTTPRequestHandler):
                 if updated is None:
                     self._send_json(HTTPStatus.NOT_FOUND, {"error": f"memory not found: {mem_id}"})
                     return
+                mem.persist_stats()
                 self._send_json(HTTPStatus.OK, updated.to_public_dict())
                 return
 
@@ -664,6 +800,7 @@ class _ChronoHandler(BaseHTTPRequestHandler):
                     latency_ms=(time.perf_counter() - t0) * 1000.0,
                     ok=True,
                 )
+                mem.persist_stats()
                 self._send_json(HTTPStatus.OK, asdict(act))
                 return
 
@@ -682,6 +819,7 @@ class _ChronoHandler(BaseHTTPRequestHandler):
                     latency_ms=rep.latency_ms,
                     ok=True,
                 )
+                mem.persist_stats()
                 self._send_json(HTTPStatus.OK, asdict(rep))
                 return
 
@@ -695,6 +833,7 @@ class _ChronoHandler(BaseHTTPRequestHandler):
                     latency_ms=(time.perf_counter() - t0) * 1000.0,
                     ok=True,
                 )
+                mem.persist_stats()
                 self._send_json(HTTPStatus.OK, asdict(rep))
                 return
 
@@ -736,6 +875,7 @@ class _ChronoHandler(BaseHTTPRequestHandler):
                     blockers=blockers,
                     logical_clock=clock_before,
                     block_on_secret=True,
+                    record_history=False,
                 )
                 ingest_text = f"{cp['task']}: {cp['summary']}" if (cp["task"] and cp["summary"]) else (cp["summary"] or cp["task"])
                 ing_res = mem.ingest(
@@ -744,7 +884,7 @@ class _ChronoHandler(BaseHTTPRequestHandler):
                     agent_id=handoff_agent,
                     source_tier="explicit",
                 )
-                # Keep checkpoint logical_clock aligned with post-ingest clock.
+                # Keep checkpoint logical_clock aligned with post-ingest clock (record history once).
                 cp = self.runtime.tracker.save_checkpoint(
                     scope=scope,
                     agent_id=handoff_agent,
@@ -755,6 +895,7 @@ class _ChronoHandler(BaseHTTPRequestHandler):
                     blockers=cp["blockers"],
                     logical_clock=ing_res.tau,
                     block_on_secret=True,
+                    record_history=True,
                 )
 
                 sync_out: dict[str, Any] | None = None
@@ -785,6 +926,7 @@ class _ChronoHandler(BaseHTTPRequestHandler):
                 }
                 if sync_out is not None:
                     resp_payload["sync"] = sync_out
+                mem.persist_stats()
                 self._send_json(HTTPStatus.OK, resp_payload)
                 return
 
@@ -827,6 +969,97 @@ class _ChronoHandler(BaseHTTPRequestHandler):
                 self._send_json(HTTPStatus.OK, sync_res)
                 return
 
+            if path == "/v1/nodes/delete":
+                mem_id = body.get("mem_id")
+                if not isinstance(mem_id, str) or not mem_id.strip():
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": "'mem_id' string is required"})
+                    return
+                reason = str(body.get("reason", "user_deleted"))
+                removed = mem.delete(mem_id.strip(), agent_id=agent_id, reason=reason)
+                if not removed:
+                    self._send_json(HTTPStatus.NOT_FOUND, {"error": f"memory not found: {mem_id}"})
+                    return
+                self.runtime.tracker.record(agent_id=agent_id, op="delete", scope=scope_for_err, summary=f"deleted {mem_id}", ok=True)
+                mem.persist_stats()
+                self._send_json(HTTPStatus.OK, {"ok": True, "mem_id": mem_id.strip(), "deleted": True})
+                return
+
+            if path == "/v1/nodes/delete-all":
+                if not body.get("confirm"):
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": "confirm=true is required for delete-all"})
+                    return
+                raw_scope = str(body.get("scope", self.runtime.cfg.default_scope))
+                scope = sanitize_scope(raw_scope)
+                nodes = mem.list_nodes(scope=scope, state="active", limit=100_000)
+                removed = 0
+                for n in nodes:
+                    if n.scope == scope and mem.delete(n.id, agent_id=agent_id, reason="delete_all"):
+                        removed += 1
+                self.runtime.tracker.record(agent_id=agent_id, op="delete", scope=scope, summary=f"delete_all count={removed}", ok=True)
+                mem.persist_stats()
+                self._send_json(HTTPStatus.OK, {"ok": True, "scope": scope, "deleted": removed})
+                return
+
+            if path == "/v1/explain":
+                query = body.get("query")
+                if not isinstance(query, str):
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": "'query' string is required"})
+                    return
+                budget_val = _parse_non_neg_int(body.get("budget"), "budget", default=None)
+                top_k = _parse_non_neg_int(body.get("top_k"), "top_k", default=10)
+                scope = sanitize_scope(str(body.get("scope", self.runtime.cfg.default_scope)))
+                plan = mem.explain_recall(query, scope=scope, budget=budget_val, top_k=top_k or 10)
+                self._send_json(HTTPStatus.OK, plan)
+                return
+
+            if path == "/v1/import":
+                snapshot = body.get("snapshot", body)
+                if not isinstance(snapshot, dict) or not isinstance(snapshot.get("nodes"), list):
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": "snapshot object with 'nodes' list is required"})
+                    return
+                rep = mem.import_snapshot(snapshot, agent_id=agent_id)
+                mem.persist_stats()
+                self.runtime.tracker.record(
+                    agent_id=agent_id,
+                    op="ingest",
+                    scope=scope_for_err,
+                    summary=f"imported={rep['imported']} blocked={rep['blocked']} skipped={rep['skipped']}",
+                    latency_ms=(time.perf_counter() - t0) * 1000.0,
+                    ok=True,
+                )
+                self._send_json(HTTPStatus.OK, rep)
+                return
+
+            if path == "/v1/clients/connect":
+                from .clients import connect_clients
+
+                targets = _validate_str_list(body.get("targets"), "targets") if body.get("targets") is not None else None
+                dry_run = bool(body.get("dry_run", False))
+                repo_dir = body.get("repo_dir")
+                rep = connect_clients(
+                    daemon_url=self.runtime.cfg.base_url,
+                    db_path=self.runtime.mem.store.db_path,
+                    targets=targets,
+                    repo_dir=str(repo_dir) if isinstance(repo_dir, str) and repo_dir.strip() else None,
+                    dry_run=dry_run,
+                    probe_mcp=bool(body.get("probe_mcp", False)),
+                )
+                self.runtime._cfg_clients_cache = (0.0, [])
+                self.runtime.tracker.notify("clients", {"action": "connect", "dry_run": dry_run})
+                self._send_json(HTTPStatus.OK, rep)
+                return
+
+            if path == "/v1/clients/disconnect":
+                from .clients import disconnect_clients
+
+                targets = _validate_str_list(body.get("targets"), "targets") if body.get("targets") is not None else None
+                dry_run = bool(body.get("dry_run", False))
+                rep = disconnect_clients(targets=targets, dry_run=dry_run)
+                self.runtime._cfg_clients_cache = (0.0, [])
+                self.runtime.tracker.notify("clients", {"action": "disconnect", "dry_run": dry_run})
+                self._send_json(HTTPStatus.OK, rep)
+                return
+
             self._send_json(HTTPStatus.NOT_FOUND, {"error": f"unknown endpoint: {path}"})
         except SecretDetectedError as exc:
             self.runtime.tracker.record(
@@ -837,6 +1070,7 @@ class _ChronoHandler(BaseHTTPRequestHandler):
                 latency_ms=(time.perf_counter() - t0) * 1000.0,
                 ok=False,
             )
+            mem.persist_stats()
             self._dispatch_error(exc)
         except Exception as exc:
             self._dispatch_error(exc)

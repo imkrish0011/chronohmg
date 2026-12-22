@@ -2,9 +2,19 @@
 
 from __future__ import annotations
 
-from typing import Protocol
+from typing import Any, Protocol
 
-from .models import CandidateDraft
+from .models import (
+    BlameInfo,
+    CandidateDraft,
+    CompactReport,
+    IngestAction,
+    IngestResult,
+    LifecycleState,
+    MemoryNode,
+    RecallResult,
+    RollbackReport,
+)
 
 
 class Embedder(Protocol):
@@ -51,4 +61,123 @@ class ConflictJudge(Protocol):
 
     def classify(self, old_pi: str, new_pi: str, context: str) -> str:
         """Return one of: ``'corroborate'``, ``'contradict'``, ``'replace'``, or ``'coexist'``."""
+        ...
+
+
+class MemoryBackend(Protocol):
+    """Pluggable storage/transport backend powering :class:`chronohmg.ChronoMemory`."""
+
+    @property
+    def mode(self) -> str:
+        """Short backend identifier (e.g. ``'local'``, ``'remote'``, or custom name)."""
+        ...
+
+    def add_text(
+        self,
+        text: str,
+        *,
+        scope: str,
+        source_tier: str = "explicit",
+        agent_id: str = "sdk",
+        turn_id: str | None = None,
+    ) -> IngestResult:
+        """Ingest a single text snippet into ``scope``."""
+        ...
+
+    def context(
+        self,
+        query: str,
+        *,
+        scope: str,
+        budget: int,
+        fmt: str = "markdown",
+        force: bool = False,
+    ) -> RecallResult:
+        """Retrieve CNE-gated, hard-budgeted prompt context."""
+        ...
+
+    def get(self, mem_id: str) -> MemoryNode | None:
+        """Fetch a single memory node by ID, or ``None`` if absent."""
+        ...
+
+    def get_all(
+        self,
+        *,
+        scope: str | None = None,
+        state: LifecycleState | str | None = "active",
+        category: str | None = None,
+        limit: int = 100,
+    ) -> list[MemoryNode]:
+        """List stored memory nodes matching the provided filters."""
+        ...
+
+    def update(
+        self,
+        mem_id: str,
+        text: str,
+        *,
+        category: str | None = None,
+        turn_id: str | None = None,
+        agent_id: str = "sdk",
+    ) -> IngestAction:
+        """Supersede ``mem_id`` with ``text`` while preserving replacement lineage."""
+        ...
+
+    def delete(self, mem_id: str, *, agent_id: str = "sdk", reason: str = "user_deleted") -> bool:
+        """Soft-delete a single memory node."""
+        ...
+
+    def delete_all(self, *, scope: str, agent_id: str = "sdk") -> int:
+        """Soft-delete every active memory inside ``scope`` and return removed count."""
+        ...
+
+    def feedback(self, mem_id: str, direction: str, *, weight: float = 1.0, agent_id: str = "sdk") -> MemoryNode | None:
+        """Record corroborating (``'+'``) or refuting (``'-'``) Beta evidence."""
+        ...
+
+    def history(self, mem_id: str) -> BlameInfo | None:
+        """Return provenance and Beta history for ``mem_id``."""
+        ...
+
+    def undo_turn(self, turn_id: str, *, dry_run: bool = False) -> RollbackReport:
+        """Surgically roll back all effects attributed to ``turn_id``."""
+        ...
+
+    def timetravel(self, tau: float, *, scope: str) -> list[MemoryNode]:
+        """Return active memory snapshot as of logical clock ``tau``."""
+        ...
+
+    def explain(
+        self,
+        query: str,
+        *,
+        scope: str,
+        budget: int | None = None,
+        top_k: int = 10,
+    ) -> dict[str, Any]:
+        """Return a non-mutating explain plan for ``query``."""
+        ...
+
+    def compact(self, *, force: bool = False) -> CompactReport:
+        """Run cold-archive compaction."""
+        ...
+
+    def verify_archive(self) -> tuple[bool, int, str]:
+        """Verify SHA-256 hash-chain integrity of the cold archive."""
+        ...
+
+    def export_data(self, *, scope: str | None = None, include_archived: bool = False) -> dict[str, Any]:
+        """Export a portable JSON-serializable memory snapshot."""
+        ...
+
+    def import_data(self, snapshot: dict[str, Any], *, agent_id: str = "import") -> dict[str, int]:
+        """Import a portable snapshot with secret scanning."""
+        ...
+
+    def stats(self) -> dict[str, Any]:
+        """Return memory tier counts, CNE bypass rate, scopes, and budget fill stats."""
+        ...
+
+    def close(self) -> None:
+        """Release any open handles or connections held by the backend."""
         ...

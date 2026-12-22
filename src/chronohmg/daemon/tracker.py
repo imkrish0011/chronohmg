@@ -8,6 +8,7 @@ import json
 import logging
 import os
 from pathlib import Path
+import queue
 import re
 import tempfile
 import threading
@@ -195,18 +196,79 @@ class AgentActivityTracker:
         self,
         max_events: int = 200,
         checkpoint_path: str | Path | None = None,
+        *,
+        store: Any | None = None,
     ) -> None:
         if max_events < 1:
             raise ValueError(f"max_events must be >= 1, got {max_events}")
         self._lock = threading.RLock()
         self.max_events = int(max_events)
+        self._store = store
         self._events: deque[dict[str, Any]] = deque(maxlen=self.max_events)
         self._agents: dict[str, dict[str, Any]] = {}
         self._checkpoints: dict[str, dict[str, Any]] = {}
+        self._handoff_history: deque[dict[str, Any]] = deque(maxlen=100)
+        self._subscribers: list[queue.Queue[dict[str, Any]]] = []
         self._checkpoint_path: Path | None = (
             Path(checkpoint_path).expanduser() if checkpoint_path is not None else None
         )
         self._load_checkpoints()
+        self._hydrate_from_store()
+
+    def _hydrate_from_store(self) -> None:
+        if self._store is None:
+            return
+        try:
+            agents = self._store.load_daemon_agents()
+        except Exception:  # pragma: no cover - backward compat guard
+            agents = []
+        try:
+            history = self._store.list_handoff_history(limit=100)
+        except Exception:  # pragma: no cover - backward compat guard
+            history = []
+        with self._lock:
+            for row in agents:
+                aid = str(row.get("agent_id", "")).strip()
+                if aid:
+                    self._agents[aid] = dict(row)
+            for h in history:
+                self._handoff_history.append(dict(h))
+                sc = sanitize_scope(str(h.get("scope", "global")))
+                if sc not in self._checkpoints:
+                    self._checkpoints[sc] = dict(h)
+
+    def subscribe(self) -> queue.Queue[dict[str, Any]]:
+        """Register a bounded queue receiving real-time SSE notifications."""
+        q: queue.Queue[dict[str, Any]] = queue.Queue(maxsize=64)
+        with self._lock:
+            self._subscribers.append(q)
+        return q
+
+    def unsubscribe(self, q: queue.Queue[dict[str, Any]]) -> None:
+        """Remove a previously registered SSE subscriber queue."""
+        with self._lock:
+            try:
+                self._subscribers.remove(q)
+            except ValueError:
+                pass
+
+    def _broadcast(self, event_type: str, payload: dict[str, Any]) -> None:
+        msg = {"type": event_type, "data": payload}
+        with self._lock:
+            subs = list(self._subscribers)
+        for q in subs:
+            try:
+                q.put_nowait(msg)
+            except queue.Full:
+                try:
+                    q.get_nowait()
+                    q.put_nowait(msg)
+                except (queue.Empty, queue.Full):
+                    pass
+
+    def notify(self, event_type: str = "update", payload: dict[str, Any] | None = None) -> None:
+        """Broadcast a custom real-time update event to all active SSE subscribers."""
+        self._broadcast(event_type, payload or {})
 
     @property
     def checkpoint_path(self) -> Path | None:
@@ -296,25 +358,52 @@ class AgentActivityTracker:
                     "recall_count": 0,
                     "handoff_saves": 0,
                     "handoff_resumes": 0,
+                    "feedback_count": 0,
+                    "replace_count": 0,
+                    "rollback_count": 0,
+                    "sync_count": 0,
+                    "compact_count": 0,
                     "tokens_used": 0,
                     "bypass_count": 0,
+                    "error_count": 0,
+                    "last_latency_ms": lat,
                 }
                 self._agents[safe_agent] = agent
             agent["last_seen_ts"] = round(now_ts, 3)
             agent["last_seen_iso"] = now_iso
             agent["last_op"] = safe_op
             agent["last_scope"] = safe_scope
+            agent["last_latency_ms"] = lat
             if safe_op == "ingest":
-                agent["ingest_count"] += 1
+                agent["ingest_count"] = int(agent.get("ingest_count", 0)) + 1
             elif safe_op == "recall":
-                agent["recall_count"] += 1
+                agent["recall_count"] = int(agent.get("recall_count", 0)) + 1
             elif safe_op == "handoff_save":
-                agent["handoff_saves"] += 1
+                agent["handoff_saves"] = int(agent.get("handoff_saves", 0)) + 1
             elif safe_op == "handoff_resume":
-                agent["handoff_resumes"] += 1
-            agent["tokens_used"] += toks
+                agent["handoff_resumes"] = int(agent.get("handoff_resumes", 0)) + 1
+            elif safe_op == "feedback":
+                agent["feedback_count"] = int(agent.get("feedback_count", 0)) + 1
+            elif safe_op == "replace":
+                agent["replace_count"] = int(agent.get("replace_count", 0)) + 1
+            elif safe_op == "rollback":
+                agent["rollback_count"] = int(agent.get("rollback_count", 0)) + 1
+            elif safe_op == "sync":
+                agent["sync_count"] = int(agent.get("sync_count", 0)) + 1
+            elif safe_op == "compact":
+                agent["compact_count"] = int(agent.get("compact_count", 0)) + 1
+            agent["tokens_used"] = int(agent.get("tokens_used", 0)) + toks
             if is_bypass:
-                agent["bypass_count"] += 1
+                agent["bypass_count"] = int(agent.get("bypass_count", 0)) + 1
+            if not ok:
+                agent["error_count"] = int(agent.get("error_count", 0)) + 1
+            agent_snap = dict(agent)
+        if self._store is not None:
+            try:
+                self._store.upsert_daemon_agent(agent_snap)
+            except Exception as exc:  # pragma: no cover - defensive persistence guard
+                logger.warning("failed to persist daemon agent stats: %s", exc)
+        self._broadcast("activity", dict(event))
         return dict(event)
 
     def save_checkpoint(
@@ -329,6 +418,7 @@ class AgentActivityTracker:
         blockers: list[str] | tuple[str, ...] | None = None,
         logical_clock: float = 0.0,
         block_on_secret: bool = True,
+        record_history: bool = True,
     ) -> dict[str, Any]:
         """Validate, redact/block secrets, and atomically persist the latest handoff checkpoint for ``scope``."""
         blocked: list[str] = []
@@ -375,8 +465,33 @@ class AgentActivityTracker:
 
         with self._lock:
             self._checkpoints[safe_scope] = record
+            if record_history:
+                self._handoff_history.append(dict(record))
             self._persist_checkpoints_locked()
-            return dict(record)
+            snap = dict(record)
+        if record_history:
+            if self._store is not None:
+                try:
+                    self._store.append_handoff_history(snap)
+                except Exception as exc:  # pragma: no cover - defensive persistence guard
+                    logger.warning("failed to persist handoff history: %s", exc)
+            self._broadcast("handoff", snap)
+        return snap
+
+    def handoff_timeline(self, limit: int = 20, *, scope: str | None = None) -> list[dict[str, Any]]:
+        """Return recent cross-agent handoff checkpoints ordered oldest-to-newest."""
+        cap = max(1, min(100, int(limit)))
+        norm_scope = sanitize_scope(scope) if scope is not None and scope.strip() else None
+        if self._store is not None:
+            try:
+                return list(self._store.list_handoff_history(limit=cap, scope=norm_scope))
+            except Exception:  # pragma: no cover
+                pass
+        with self._lock:
+            rows = list(self._handoff_history)
+        if norm_scope is not None:
+            rows = [r for r in rows if r.get("scope") == norm_scope]
+        return [dict(r) for r in rows[-cap:]]
 
     def get_checkpoint(self, scope: str) -> dict[str, Any] | None:
         """Return the latest handoff checkpoint for exact ``scope``, or ``None``."""

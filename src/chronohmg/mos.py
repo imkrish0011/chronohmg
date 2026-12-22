@@ -142,7 +142,24 @@ class MemoryOS:
             "tokens_used_sum": 0,
             "tokens_budget_sum": 0,
         }
+        self._load_persisted_stats()
         self._rebuild_hot_cache()
+
+    def _load_persisted_stats(self) -> None:
+        """Restore persisted runtime counters from SQLite when reopening a v0.6+ DB."""
+        saved = self.store.load_daemon_counters()
+        if not saved:
+            return
+        with self._lock:
+            for key in self._stats:
+                if key in saved:
+                    self._stats[key] = float(saved[key])
+
+    def persist_stats(self) -> None:
+        """Flush current in-memory kernel counters into SQLite so restarts preserve metrics."""
+        with self._lock:
+            snapshot = dict(self._stats)
+        self.store.save_daemon_counters(snapshot)
 
     def __repr__(self) -> str:
         return (

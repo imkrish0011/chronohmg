@@ -668,3 +668,185 @@ def connect_clients(
         "mcp_probe": probe_result,
         "errors": errors,
     }
+
+
+_CLIENT_LABELS: dict[str, str] = {
+    "claude_code": "Claude Code",
+    "claude_desktop": "Claude Desktop",
+    "cursor": "Cursor",
+    "opencode": "OpenCode",
+    "antigravity": "Antigravity",
+    "codex": "Codex",
+}
+
+
+def get_client_statuses(
+    *,
+    home: str | Path | None = None,
+    platform_name: str | None = None,
+    appdata: str | None = None,
+) -> list[dict[str, Any]]:
+    """Return read-only connection status across all 6 supported coding agents."""
+    paths = agent_config_paths(home=home, platform_name=platform_name, appdata=appdata)
+    out: list[dict[str, Any]] = []
+    for target in AGENT_TARGETS:
+        p = paths[target]
+        connected = False
+        corrupt = False
+        exists = p.exists()
+        if exists:
+            try:
+                raw = p.read_text(encoding="utf-8")
+                if target == "codex":
+                    connected = CODEX_BLOCK_START in raw and CODEX_BLOCK_END in raw
+                else:
+                    data = json.loads(raw) if raw.strip() else {}
+                    if not isinstance(data, dict):
+                        corrupt = True
+                    elif target == "opencode":
+                        sec = data.get("mcp")
+                        connected = isinstance(sec, dict) and isinstance(sec.get("chronohmg"), dict)
+                    else:
+                        sec = data.get("mcpServers")
+                        connected = isinstance(sec, dict) and isinstance(sec.get("chronohmg"), dict)
+            except (OSError, json.JSONDecodeError):
+                corrupt = True
+        out.append(
+            {
+                "target": target,
+                "agent_id": _TARGET_AGENT_IDS[target],
+                "label": _CLIENT_LABELS[target],
+                "connected": connected,
+                "exists": exists,
+                "corrupt": corrupt,
+                "path": str(p),
+            }
+        )
+    return out
+
+
+def _remove_codex_block(existing: str) -> tuple[str, bool]:
+    start_idx = existing.find(CODEX_BLOCK_START)
+    end_idx = existing.find(CODEX_BLOCK_END)
+    if start_idx == -1 or end_idx == -1 or end_idx < start_idx:
+        return existing, False
+    after = end_idx + len(CODEX_BLOCK_END)
+    cleaned = (existing[:start_idx].rstrip() + "\n\n" + existing[after:].lstrip()).strip()
+    return (cleaned + "\n" if cleaned else ""), True
+
+
+def disconnect_clients(
+    *,
+    targets: list[str] | tuple[str, ...] | None = None,
+    home: str | Path | None = None,
+    platform_name: str | None = None,
+    appdata: str | None = None,
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    """Safely remove ONLY ChronoHMG's MCP entry (and Claude hooks) after writing a ``.chronohmg.bak`` backup.
+
+    Unrelated MCP servers and user settings are preserved untouched; corrupt JSON files
+    are never overwritten.
+    """
+    selected = list(targets) if targets else list(AGENT_TARGETS)
+    unknown = [t for t in selected if t not in AGENT_TARGETS]
+    if unknown:
+        raise ValueError(f"Unknown client target(s): {', '.join(unknown)}. Valid: {', '.join(AGENT_TARGETS)}")
+    paths = agent_config_paths(home=home, platform_name=platform_name, appdata=appdata)
+    results: dict[str, dict[str, Any]] = {}
+    errors: list[str] = []
+
+    for target in selected:
+        p = paths[target]
+        if not p.exists():
+            results[target] = {"status": "not_found", "path": str(p), "backup": None}
+            continue
+        if target == "codex":
+            try:
+                raw = p.read_text(encoding="utf-8")
+                updated, changed = _remove_codex_block(raw)
+                if not changed:
+                    results[target] = {"status": "not_connected", "path": str(p), "backup": None}
+                    continue
+                bak: str | None = None
+                if not dry_run:
+                    bak = str(_backup_file(p))
+                    _atomic_write_text(p, updated)
+                results[target] = {"status": "would_disconnect" if dry_run else "disconnected", "path": str(p), "backup": bak}
+            except OSError as exc:
+                results[target] = {"status": "error_io", "path": str(p), "error": str(exc)}
+                errors.append(f"{target}: {exc}")
+            continue
+
+        sec_key = "mcp" if target == "opencode" else "mcpServers"
+        try:
+            raw = p.read_text(encoding="utf-8")
+            data = json.loads(raw) if raw.strip() else {}
+            if not isinstance(data, dict):
+                raise ValueError("JSON root must be an object")
+        except (OSError, json.JSONDecodeError, ValueError) as exc:
+            results[target] = {"status": "error_corrupt_json", "path": str(p), "error": str(exc)}
+            errors.append(f"{target}: {exc}")
+            continue
+        section = data.get(sec_key)
+        if not isinstance(section, dict) or "chronohmg" not in section:
+            results[target] = {"status": "not_connected", "path": str(p), "backup": None}
+            continue
+        bak = None
+        if not dry_run:
+            bak = str(_backup_file(p))
+            del section["chronohmg"]
+            _atomic_write_text(p, json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+        results[target] = {"status": "would_disconnect" if dry_run else "disconnected", "path": str(p), "backup": bak}
+
+    hooks_result: dict[str, Any] | None = None
+    if "claude_code" in selected:
+        hooks_path = paths["claude_code_settings"]
+        hooks_result = _remove_claude_hooks(hooks_path, dry_run=dry_run)
+        if str(hooks_result.get("status", "")).startswith("error_"):
+            errors.append(f"claude_code_hooks: {hooks_result.get('error')}")
+
+    return {
+        "ok": len(errors) == 0,
+        "dry_run": dry_run,
+        "clients": results,
+        "claude_code_hooks": hooks_result,
+        "errors": errors,
+    }
+
+
+def _remove_claude_hooks(path: Path, *, dry_run: bool) -> dict[str, Any]:
+    """Safely remove ONLY ChronoHMG hook groups from Claude Code ``settings.json``."""
+    if not path.exists():
+        return {"status": "not_found", "path": str(path), "backup": None}
+    existing, _existed, err = _load_json_object(path)
+    if err is not None or existing is None:
+        return {"status": "error_corrupt_json", "path": str(path), "error": err or "corrupt JSON"}
+    hooks = existing.get("hooks")
+    if not isinstance(hooks, dict):
+        return {"status": "not_connected", "path": str(path), "backup": None}
+    updated_hooks = dict(hooks)
+    changed = False
+    for event_name, hook_cli_name in (("SessionStart", "session-start"), ("Stop", "stop")):
+        raw_list = updated_hooks.get(event_name)
+        if not isinstance(raw_list, list):
+            continue
+        preserved = [g for g in raw_list if not _is_chronohmg_hook_group(g, hook_cli_name)]
+        if len(preserved) != len(raw_list):
+            if preserved:
+                updated_hooks[event_name] = preserved
+            else:
+                updated_hooks.pop(event_name, None)
+            changed = True
+    if not changed:
+        return {"status": "not_connected", "path": str(path), "backup": None}
+    updated = dict(existing)
+    if updated_hooks:
+        updated["hooks"] = updated_hooks
+    else:
+        updated.pop("hooks", None)
+    bak: str | None = None
+    if not dry_run:
+        bak = str(_backup_file(path))
+        _atomic_write_text(path, json.dumps(updated, indent=2, ensure_ascii=False) + "\n")
+    return {"status": "would_disconnect" if dry_run else "disconnected", "path": str(path), "backup": bak}
