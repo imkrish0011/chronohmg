@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from dataclasses import asdict
-import hmac
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json

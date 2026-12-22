@@ -1,0 +1,57 @@
+{
+  "total_passed": 32,
+  "total_slots": 32,
+  "overall_survival_pct": 100.0,
+  "any_secret_leaked": false,
+  "all_budgets_ok": true,
+  "adapters": [
+    {
+      "agent": "claude-code",
+      "mode": "hook_stop_failure",
+      "passed": 8,
+      "total": 8,
+      "survival_pct": 100.0,
+      "missed_slots": [],
+      "tokens_used": 345,
+      "budget": 560,
+      "budget_ok": true,
+      "secret_leaked": false
+    },
+    {
+      "agent": "codex",
+      "mode": "no_hook_auto_harvest",
+      "passed": 8,
+      "total": 8,
+      "survival_pct": 100.0,
+      "missed_slots": [],
+      "tokens_used": 321,
+      "budget": 560,
+      "budget_ok": true,
+      "secret_leaked": false
+    },
+    {
+      "agent": "cursor",
+      "mode": "no_hook_auto_harvest",
+      "passed": 8,
+      "total": 8,
+      "survival_pct": 100.0,
+      "missed_slots": [],
+      "tokens_used": 371,
+      "budget": 560,
+      "budget_ok": true,
+      "secret_leaked": false
+    },
+    {
+      "agent": "antigravity",
+      "mode": "no_hook_auto_harvest",
+      "passed": 8,
+      "total": 8,
+      "survival_pct": 100.0,
+      "missed_slots": [],
+      "tokens_used": 389,
+      "budget": 560,
+      "budget_ok": true,
+      "secret_leaked": false
+    }
+  ]
+}

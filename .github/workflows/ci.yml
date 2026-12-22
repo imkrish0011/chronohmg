@@ -7,13 +7,32 @@ on:
     branches: ["main"]
 
 jobs:
+  lint-typecheck:
+    name: Lint & Typecheck (ruff + mypy)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install package with dev dependencies
+        run: python -m pip install -e ".[dev]"
+
+      - name: Run ruff check
+        run: ruff check src tests chronoarena benchmarks
+
+      - name: Run mypy
+        run: mypy src/chronohmg
+
   test:
     name: Test (Python ${{ matrix.python-version }} · ${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest, macos-latest]
         python-version: ["3.10", "3.11", "3.12", "3.13"]
 
     steps:
@@ -30,10 +49,12 @@ jobs:
       - name: Run pytest suite
         run: python -m pytest -v
 
-      - name: Smoke-test CLI demo & version
+      - name: Smoke-test CLI commands
         run: |
           python -m chronohmg --version
-          python -m chronohmg demo
+          python -m chronohmg demo --plain
+          python -m chronohmg setup --dry-run --plain --json --no-probe
+          python -m chronohmg doctor --plain --json
 
       - name: Run example scripts
         run: |
@@ -44,7 +65,7 @@ jobs:
   build-wheel:
     name: Build & isolated --no-deps wheel smoke test
     runs-on: ubuntu-latest
-    needs: test
+    needs: [lint-typecheck, test]
     steps:
       - uses: actions/checkout@v4
 
@@ -62,5 +83,5 @@ jobs:
           mkdir -p /tmp/iso_chronohmg
           python -m pip install --no-deps --target /tmp/iso_chronohmg dist/chronohmg-*.whl
           PYTHONPATH=/tmp/iso_chronohmg python -m chronohmg --version
-          PYTHONPATH=/tmp/iso_chronohmg python -m chronohmg demo
+          PYTHONPATH=/tmp/iso_chronohmg python -m chronohmg demo --plain
           test -f /tmp/iso_chronohmg/chronohmg/py.typed

@@ -19,7 +19,7 @@ import time
 from typing import Any
 
 from ..encoding import normalize_scope
-from ..models import LifecycleState, MemoryNode
+from ..models import LifecycleState
 from ..mos import MemoryOS
 from ..redact import scan_and_redact
 from ..store import HMGStore
@@ -174,11 +174,11 @@ def _extract_signals_from_text(
             _append_unique(latest_requests, scrubbed_req, limit=4)
 
     for ln in raw_lines:
-        # Check failing tests first (supports both standalone pytest lines and inline summaries)
+        # Check failing tests and errors independently so single-line summaries capture both.
         m_fail = _FAIL_TEST_RE.search(ln)
         if m_fail:
             _append_unique(failing_tests, m_fail.group(0).strip(), limit=6)
-        elif is_error and _ERROR_RE.search(ln):
+        if is_error and _ERROR_RE.search(ln):
             _append_unique(errors, ln, limit=6)
         elif not is_error and role != "user" and _ERROR_RE.search(ln) and "no error" not in ln.lower():
             _append_unique(errors, ln, limit=4)

@@ -169,6 +169,41 @@ pip install -e ".[dev]"             # pytest, ruff, mypy, matplotlib, build
 
 ---
 
+## Honest Benchmarks (`v0.7.0`)
+
+All benchmark inputs go through the **real `RuleExtractor`** (zero hand-set `CandidateDraft` salience, zero manual `mem.link` edges), and all baselines receive **identical scope filtering** (`scopes_compatible(..., strict=True)`). Reproduced by `python benchmarks/stress_suite.py` and `python benchmarks/handoff_eval.py`.
+
+### Comparative Lifecycle & Noise (`reports/stress_results.json`, 30 users, 300 queries)
+
+| System | Truth Acc. | Stale Leak ↓ | Noise Res. | Scope Leak ↓ | CNE Bypass | Avg Tok (Mem) | Mean Lat. |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| **ChronoHMG** | **87.5%** | **0.0%** | **100.0%** | **0.0%** | **100.0%** | 112.4 | 1.076 ms |
+| Scoped Naive OW | 100.0% | 0.0% | 0.0% | 0.0% | 0.0% | 48.8 | 0.249 ms |
+| Scoped Recency RAG | 100.0% | 12.5% | 0.0% | 0.0% | 0.0% | 49.8 | 0.246 ms |
+| Scoped Flat RAG | 100.0% | 12.5% | 0.0% | 0.0% | 0.0% | 49.8 | 0.282 ms |
+
+**Known honest failures published in `reports/stress_results.json`:**
+- **Missed rule extraction (`87.5%` vs `100%`)**: `"AtlasCore deployment requires SOC2 audit trail."` has no trigger recognized by the zero-dep `RuleExtractor` (use the optional LLM extractor for arbitrary declarative prose).
+- **Framing token overhead (`-125.9%` vs unframed Flat RAG on short memory prompts)**: Untrusted-data safety delimiters (`BEGIN_CHRONOHMG_DATA` / `END_CHRONOHMG_DATA`) add ~50–60 fixed tokens per non-bypassed memory response; general queries bypass at `0` tokens.
+- **Compaction (2,000 turns, real extractor)**: `201` hot L0 nodes vs `2,000` uncompacted (**89.95%** reduction), `1,799` SHA-256-verified archive records, **`15.12 ms` vs `130.52 ms`** (**8.63×** faster), `bit_equal=true` at all checkpoints (`500`, `1,000`, `2,000`).
+- **Noise sweep (`0% -> 30%` `inferred` reversals)**: ChronoHMG **`100.0%`** across all levels vs Scoped Naive OW dropping to **`67.5%`** at `20%–30%`.
+- **Surgical taint rollback (20 worlds)**: **`100.0%`** purge/restore/zero-collateral, **`1.22 ms` vs `29.09 ms`** (**23.9×** faster than clean replay).
+
+### End-to-End Handoff Survival (`reports/handoff_eval.json`)
+
+8 required facts (`goal`, `constraint`, `decision`, `file_edited`, `command`, `error`, `failing_test`, `next_step`) surviving a mid-turn cutoff with zero manual save, secret canary included:
+
+| Adapter | Mode | Survival | Tokens / Budget | Secret Leaked |
+|---|---|---:|---:|---:|
+| `claude-code` | `StopFailure` hook + JSONL | **8 / 8 (100%)** | 345 / 560 | No |
+| `codex` | No hook (auto-harvest rollout) | **8 / 8 (100%)** | 321 / 560 | No |
+| `cursor` | No hook (auto-harvest JSONL) | **8 / 8 (100%)**\* | 371 / 560 | No |
+| `antigravity` | No hook (auto-harvest log) | **8 / 8 (100%)**\* | 389 / 560 | No |
+
+*\*Cursor and Antigravity plain-text fixtures include the command text inside assistant summaries; dedicated structured tool-call command parsing is not yet implemented for those two formats.*
+
+---
+
 ## Documentation & Benchmarks
 
 - [docs/01_architecture.md](docs/01_architecture.md) · [docs/02_module_guide.md](docs/02_module_guide.md) · [docs/03_api_reference.md](docs/03_api_reference.md)
