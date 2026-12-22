@@ -254,8 +254,10 @@ class RemoteHTTPBackend:
         default_scope: str = "global",
         timeout: float = 10.0,
     ) -> None:
+        from .daemon.auth import read_local_token
+
         self.base_url = base_url.rstrip("/")
-        self.token = token
+        self.token = token if token is not None else read_local_token()
         self.agent_id = agent_id
         self.default_scope = default_scope
         self.timeout = timeout

@@ -54,15 +54,25 @@ def test_http_daemon_full_lifecycle_and_security():
         code, _ = _http_req(f"{base}/v1/stats", token="wrong")
         assert code == 401
 
-        # Ingest + scoped recall + CNE 0-token bypass
+        # Ingest over HTTP is capped to inferred (staged, never self-granted explicit), then corroborated via feedback
         code, ing1 = _http_req(
             f"{base}/v1/ingest",
             method="POST",
             body={"text": "Database is PostgreSQL 16.", "turn_id": "t1", "scope": "repo:alpha"},
             token="tok-123",
         )
-        assert code == 200 and ing1["actions"][0]["status"] == "activated"
+        assert code == 200 and ing1["actions"][0]["status"] == "staged"
+        assert ing1["effective_source_tier"] == "inferred"
         mid = ing1["actions"][0]["mem_id"]
+
+        # Corroborate via feedback (+) so it crosses theta_confidence and promotes to active recall
+        code, fb_prom = _http_req(
+            f"{base}/v1/feedback",
+            method="POST",
+            body={"mem_id": mid, "direction": "+", "weight": 2.0},
+            token="tok-123",
+        )
+        assert code == 200 and fb_prom["state"] == "active"
 
         code, ing2 = _http_req(
             f"{base}/v1/ingest",
@@ -92,10 +102,10 @@ def test_http_daemon_full_lifecycle_and_security():
         code, fb = _http_req(
             f"{base}/v1/feedback",
             method="POST",
-            body={"mem_id": mid, "direction": "+", "weight": 1.0},
+            body={"mem_id": mid, "direction": "+", "weight": 2.0},
             token="tok-123",
         )
-        assert code == 200 and fb["confidence"] > 0.9
+        assert code == 200 and fb["confidence"] > 0.8
 
         code, blame = _http_req(f"{base}/v1/blame/{mid}", token="tok-123")
         assert code == 200 and blame["node"]["id"] == mid

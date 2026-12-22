@@ -223,17 +223,17 @@ def test_remote_http_mode_against_ephemeral_daemon(tmp_path):
     thread = threading.Thread(target=srv.serve_forever, daemon=True)
     thread.start()
     try:
-        rem = ChronoMemory.remote(f"http://127.0.0.1:{port}", agent_id="sdk-test")
+        rem = ChronoMemory.remote(f"http://127.0.0.1:{port}", token=runtime.auth_token, agent_id="sdk-test")
         r = rem.add("Always deploy frontend with Vite on Vercel.", scope="repo:web", turn_id="rt1")
-        assert any(a.status == "activated" for a in r.actions)
+        # HTTP callers are capped to inferred (staged) until corroborated via feedback or explicit local write
+        assert any(a.status == "staged" for a in r.actions)
         mem_id = next(a.mem_id for a in r.actions if a.mem_id)
+        fb = rem.feedback(mem_id, "+", weight=2.0)
+        assert fb is not None and fb.id == mem_id and fb.state.value == "active"
 
         assert rem.search("What is 2 + 2?", scope="repo:web") == []
         hits = rem.search("How do we deploy the frontend?", scope="repo:web")
         assert hits and any("Vercel" in h.text for h in hits)
-
-        fb = rem.feedback(mem_id, "+", weight=1.0)
-        assert fb is not None and fb.id == mem_id
 
         ho_save = rem.handoff_save("Deploy check", "Verified Vite build", scope="repo:web", next_steps=["Ship"])
         assert ho_save["checkpoint"]["task"] == "Deploy check"

@@ -21,9 +21,21 @@ from .. import __version__
 from ..config import ChronoConfig
 from ..models import ChronoHMGError, SecretDetectedError
 from ..mos import MemoryOS
+from .auth import (
+    derive_ui_cookie_value,
+    is_allowed_origin,
+    is_json_content_type,
+    is_loopback_hostname,
+    load_or_create_token,
+    verify_secret,
+)
 from .config import DaemonConfig
 from .scope import sanitize_scope
 from .tracker import AgentActivityTracker, db_footprint, derive_checkpoint_path
+
+_LOOPBACK_BIND_HOSTS = {"127.0.0.1", "localhost", "::1"}
+_ALLOWED_HTTP_SOURCE_TIERS = {"inferred", "untrusted"}
+_UI_COOKIE_NAME = "chronohmg_session"
 
 logger = logging.getLogger("chronohmg.daemon")
 
@@ -49,6 +61,11 @@ class DaemonRuntime:
     def __init__(self, daemon_cfg: DaemonConfig, mem: MemoryOS | None = None) -> None:
         daemon_cfg.validate()
         self.cfg = daemon_cfg
+        tok, tok_path = load_or_create_token(daemon_cfg.db_path, explicit_token=daemon_cfg.auth_token)
+        self.auth_token: str = tok
+        self.token_path: Path | None = tok_path
+        self.ui_cookie_value: str = derive_ui_cookie_value(tok)
+        self.cfg.auth_token = tok
         self.started_at = time.monotonic()
         self._owns_mem = mem is None
         if mem is not None:
@@ -294,7 +311,7 @@ class _ChronoHandler(BaseHTTPRequestHandler):
         finally:
             self.runtime.tracker.unsubscribe(sub)
 
-    def _send_html(self, status: int, html: str) -> None:
+    def _send_html(self, status: int, html: str, *, set_ui_cookie: bool = False) -> None:
         body = html.encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -302,6 +319,9 @@ class _ChronoHandler(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Content-Security-Policy", _UI_CSP)
         self.send_header("Cache-Control", "no-store")
+        if set_ui_cookie:
+            cookie_val = f"{_UI_COOKIE_NAME}={self.runtime.ui_cookie_value}; HttpOnly; SameSite=Strict; Path=/"
+            self.send_header("Set-Cookie", cookie_val)
         self.end_headers()
         try:
             self.wfile.write(body)
@@ -309,16 +329,64 @@ class _ChronoHandler(BaseHTTPRequestHandler):
             self.close_connection = True
         self.runtime.record_request(is_error=(status >= 400))
 
-    def _authorized(self) -> bool:
-        expected = self.runtime.cfg.auth_token
-        if not expected:
-            return True
+    def _is_loopback_bind(self) -> bool:
+        return self.runtime.cfg.host.strip().lower() in _LOOPBACK_BIND_HOSTS
+
+    def _check_request_security(self, *, require_json: bool = False) -> bool:
+        """Enforce loopback Host allowlist, Origin/Sec-Fetch-Site CSRF guards, and JSON Content-Type."""
+        if self._is_loopback_bind():
+            host_hdr = self.headers.get("Host")
+            if host_hdr is not None and not is_loopback_hostname(host_hdr):
+                self._send_json(HTTPStatus.FORBIDDEN, {"error": "forbidden Host header"}, close_connection=True)
+                return False
+        sfs = self.headers.get("Sec-Fetch-Site", "").strip().lower()
+        if sfs == "cross-site":
+            self._send_json(HTTPStatus.FORBIDDEN, {"error": "cross-site request forbidden"}, close_connection=True)
+            return False
+        origin = self.headers.get("Origin")
+        if origin and not is_allowed_origin(origin, allowed_port=self.runtime.cfg.port):
+            self._send_json(HTTPStatus.FORBIDDEN, {"error": "forbidden Origin header"}, close_connection=True)
+            return False
+        if require_json and not is_json_content_type(self.headers.get("Content-Type")):
+            self._send_json(
+                HTTPStatus.UNSUPPORTED_MEDIA_TYPE,
+                {"error": "Content-Type must be application/json"},
+                close_connection=True,
+            )
+            return False
+        return True
+
+    def _auth_kind(self) -> str | None:
+        """Return ``'bearer'``, ``'cookie'``, or ``None`` after constant-time verification."""
         auth = self.headers.get("Authorization", "")
         parts = auth.split(None, 1)
-        if len(parts) != 2 or parts[0].lower() != "bearer":
+        if len(parts) == 2 and parts[0].lower() == "bearer":
+            supplied = parts[1].strip()
+            if verify_secret(supplied, self.runtime.auth_token):
+                return "bearer"
+            return None
+        cookie_hdr = self.headers.get("Cookie", "")
+        if cookie_hdr:
+            for item in cookie_hdr.split(";"):
+                if "=" not in item:
+                    continue
+                k, v = item.split("=", 1)
+                if k.strip() == _UI_COOKIE_NAME and verify_secret(v.strip(), self.runtime.ui_cookie_value):
+                    return "cookie"
+        return None
+
+    def _authorized(self, *, is_write: bool = False) -> bool:
+        kind = self._auth_kind()
+        if kind is None:
             return False
-        supplied = parts[1].strip()
-        return hmac.compare_digest(supplied.encode("utf-8"), expected.encode("utf-8"))
+        if is_write and kind == "cookie" and self.headers.get("X-ChronoHMG-UI", "").strip() != "1":
+            self._send_json(
+                HTTPStatus.FORBIDDEN,
+                {"error": "missing X-ChronoHMG-UI header for cookie-authenticated write"},
+                close_connection=True,
+            )
+            return False
+        return True
 
     def _drain_discard(self, length: int, cap_bytes: int) -> None:
         """Bounded read-and-discard so Windows HTTP clients receive 413 instead of TCP RST."""
@@ -430,29 +498,27 @@ class _ChronoHandler(BaseHTTPRequestHandler):
             kwargs["targets"] = tuple(targets)
         return sync_repo_files(self.runtime.mem, **kwargs)
 
+    def do_OPTIONS(self) -> None:  # noqa: N802
+        """Reject cross-origin CORS preflights cleanly (no CORS headers granted)."""
+        self._send_json(HTTPStatus.METHOD_NOT_ALLOWED, {"error": "cross-origin requests are not allowed"}, close_connection=True)
+
     def do_GET(self) -> None:  # noqa: N802
         """Handle read-only daemon endpoints (``/``, ``/ui``, ``/health``, ``/v1/*``)."""
+        if not self._check_request_security(require_json=False):
+            return
         parsed = urlparse(self.path)
         path = parsed.path
         qs = parse_qs(parsed.query)
 
         if path == "/health":
-            self._send_json(
-                HTTPStatus.OK,
-                {
-                    "ok": True,
-                    "version": __version__,
-                    "uptime_sec": round(self.runtime.uptime_seconds(), 2),
-                    "db_path": self.runtime.mem.store.db_path,
-                },
-            )
+            self._send_json(HTTPStatus.OK, {"ok": True, "version": __version__})
             return
 
         if path in ("/", "/ui"):
-            self._send_html(HTTPStatus.OK, self._render_ui_html())
+            self._send_html(HTTPStatus.OK, self._render_ui_html(), set_ui_cookie=True)
             return
 
-        if not self._authorized():
+        if not self._authorized(is_write=False):
             self._send_json(HTTPStatus.UNAUTHORIZED, {"error": "missing or invalid bearer token"})
             return
 
@@ -621,8 +687,14 @@ class _ChronoHandler(BaseHTTPRequestHandler):
 
     def do_DELETE(self) -> None:  # noqa: N802
         """Handle authenticated DELETE endpoints (``/v1/nodes/<mem_id>``)."""
-        if not self._authorized():
+        if not self._check_request_security(require_json=False):
+            return
+        kind = self._auth_kind()
+        if kind is None:
             self._send_json(HTTPStatus.UNAUTHORIZED, {"error": "missing or invalid bearer token"}, close_connection=True)
+            return
+        if kind == "cookie" and self.headers.get("X-ChronoHMG-UI", "").strip() != "1":
+            self._send_json(HTTPStatus.FORBIDDEN, {"error": "missing X-ChronoHMG-UI header"}, close_connection=True)
             return
         parsed = urlparse(self.path)
         path = parsed.path
@@ -643,11 +715,21 @@ class _ChronoHandler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:  # noqa: N802
         """Handle authenticated JSON POST endpoints (ingest, recall, feedback, replace, rollback, compact, handoff, sync)."""
-        if not self._authorized():
+        if not self._check_request_security(require_json=True):
+            return
+        kind = self._auth_kind()
+        if kind is None:
             # Close connection so an unread POST body cannot desync HTTP/1.1 keep-alive.
             self._send_json(
                 HTTPStatus.UNAUTHORIZED,
                 {"error": "missing or invalid bearer token"},
+                close_connection=True,
+            )
+            return
+        if kind == "cookie" and self.headers.get("X-ChronoHMG-UI", "").strip() != "1":
+            self._send_json(
+                HTTPStatus.FORBIDDEN,
+                {"error": "missing X-ChronoHMG-UI header for cookie-authenticated write"},
                 close_connection=True,
             )
             return
@@ -679,12 +761,15 @@ class _ChronoHandler(BaseHTTPRequestHandler):
                     return
                 scope = sanitize_scope(str(body.get("scope", self.runtime.cfg.default_scope)))
                 scope_for_err = scope
+                # Security invariant: HTTP callers cannot self-grant explicit or confirmed trust.
+                requested_tier = str(body.get("source_tier", "inferred")).strip().lower()
+                effective_tier = requested_tier if requested_tier in _ALLOWED_HTTP_SOURCE_TIERS else "inferred"
                 res = mem.ingest(
                     text,
                     turn_id=turn_id,
                     scope=scope,
                     agent_id=agent_id,
-                    source_tier=str(body.get("source_tier", "explicit")),
+                    source_tier=effective_tier,
                     hint_slot=hint_slot,
                 )
                 status_tag = res.actions[0].status if res.actions else "noop"
@@ -697,7 +782,9 @@ class _ChronoHandler(BaseHTTPRequestHandler):
                     ok=True,
                 )
                 mem.persist_stats()
-                self._send_json(HTTPStatus.OK, asdict(res))
+                out_ing = asdict(res)
+                out_ing["effective_source_tier"] = effective_tier
+                self._send_json(HTTPStatus.OK, out_ing)
                 return
 
             if path == "/v1/recall":
@@ -882,7 +969,7 @@ class _ChronoHandler(BaseHTTPRequestHandler):
                     ingest_text,
                     scope=scope,
                     agent_id=handoff_agent,
-                    source_tier="explicit",
+                    source_tier="inferred",
                 )
                 # Keep checkpoint logical_clock aligned with post-ingest clock (record history once).
                 cp = self.runtime.tracker.save_checkpoint(
@@ -1017,7 +1104,18 @@ class _ChronoHandler(BaseHTTPRequestHandler):
                 if not isinstance(snapshot, dict) or not isinstance(snapshot.get("nodes"), list):
                     self._send_json(HTTPStatus.BAD_REQUEST, {"error": "snapshot object with 'nodes' list is required"})
                     return
-                rep = mem.import_snapshot(snapshot, agent_id=agent_id)
+                # Security invariant: imported nodes over HTTP cannot self-claim explicit/confirmed trust.
+                sanitized_nodes: list[Any] = []
+                for item in snapshot["nodes"]:
+                    if isinstance(item, dict):
+                        copied = dict(item)
+                        tier_val = str(copied.get("source_tier", "inferred")).lower()
+                        copied["source_tier"] = tier_val if tier_val in _ALLOWED_HTTP_SOURCE_TIERS else "inferred"
+                        sanitized_nodes.append(copied)
+                    else:
+                        sanitized_nodes.append(item)
+                safe_snapshot = {**snapshot, "nodes": sanitized_nodes}
+                rep = mem.import_snapshot(safe_snapshot, agent_id=agent_id)
                 mem.persist_stats()
                 self.runtime.tracker.record(
                     agent_id=agent_id,

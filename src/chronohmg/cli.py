@@ -98,9 +98,12 @@ def _open_sdk_client(args: argparse.Namespace) -> ChronoMemory:
     effective_url = (url or "http://127.0.0.1:7437").rstrip("/")
 
     if url is not None or (not db_explicit and daemon_is_alive(effective_url)):
+        from .daemon.auth import read_local_token
+
+        eff_token = token if token is not None else read_local_token(args.db)
         return ChronoMemory.remote(
             effective_url,
-            token=token,
+            token=eff_token,
             agent_id=getattr(args, "agent_id", "cli") or "cli",
             default_scope=getattr(args, "scope", "global") or "global",
             budget=int(getattr(args, "budget", None) or 640),

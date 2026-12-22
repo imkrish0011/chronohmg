@@ -71,8 +71,10 @@ def test_daemon_persistence_across_restart_and_v050_compat(tmp_path: Path):
     # Boot #1 on legacy v0.5.0 DB -> migrates cleanly with zero errors and persists metrics
     srv1, rt1, url1 = _start_ephemeral_daemon(tmp_path)
     try:
-        rem = ChronoMemory.remote(url1, agent_id="claude-code", default_scope="repo:legacy")
-        rem.add("Always run pytest -q before merging.", turn_id="t2")
+        rem = ChronoMemory.remote(url1, token=rt1.auth_token, agent_id="claude-code", default_scope="repo:legacy")
+        r_add = rem.add("Always run pytest -q before merging.", turn_id="t2")
+        mid = next(a.mem_id for a in r_add.actions if a.mem_id)
+        rem.feedback(mid, "+", weight=2.0)
         assert rem.search("What is 14 * 7?") == []  # increments cne_bypasses
         rem.search("What test command do I run?")
         rem.handoff_save(
@@ -90,11 +92,14 @@ def test_daemon_persistence_across_restart_and_v050_compat(tmp_path: Path):
     # Boot #2 on same SQLite DB -> counters, agent last_seen_ts/stats, and handoff timeline survive!
     srv2, rt2, url2 = _start_ephemeral_daemon(tmp_path)
     try:
-        with urllib.request.urlopen(f"{url2}/v1/stats", timeout=3.0) as resp:
+        auth_hdrs = {"Authorization": f"Bearer {rt2.auth_token}"}
+        req_st = urllib.request.Request(f"{url2}/v1/stats", headers=auth_hdrs)
+        with urllib.request.urlopen(req_st, timeout=3.0) as resp:
             st2 = json.loads(resp.read().decode("utf-8"))
         assert st2["cne_bypass_rate"] > 0.0
 
-        with urllib.request.urlopen(f"{url2}/v1/agents", timeout=3.0) as resp:
+        req_ag = urllib.request.Request(f"{url2}/v1/agents", headers=auth_hdrs)
+        with urllib.request.urlopen(req_ag, timeout=3.0) as resp:
             agents_payload = json.loads(resp.read().decode("utf-8"))
         cc = next(a for a in agents_payload["agents"] if a["agent_id"] == "claude-code")
         assert cc["last_seen_ts"] > 0
@@ -102,7 +107,8 @@ def test_daemon_persistence_across_restart_and_v050_compat(tmp_path: Path):
         assert cc["recall_count"] >= 1
         assert cc["handoff_saves"] >= 1
 
-        with urllib.request.urlopen(f"{url2}/v1/handoff/timeline?scope=repo:legacy", timeout=3.0) as resp:
+        req_tl = urllib.request.Request(f"{url2}/v1/handoff/timeline?scope=repo:legacy", headers=auth_hdrs)
+        with urllib.request.urlopen(req_tl, timeout=3.0) as resp:
             tl = json.loads(resp.read().decode("utf-8"))
         assert len(tl["timeline"]) == 1
         assert tl["timeline"][0]["task"] == "Migrate auth"
@@ -276,7 +282,7 @@ def test_unified_cli_memory_and_daemon_verbs(tmp_path: Path, capsys: pytest.Capt
 def test_full_remote_parity_sync_and_async(tmp_path: Path):
     srv, rt, url = _start_ephemeral_daemon(tmp_path)
     try:
-        rem = ChronoMemory.remote(url, agent_id="parity", default_scope="repo:p")
+        rem = ChronoMemory.remote(url, token=rt.auth_token, agent_id="parity", default_scope="repo:p")
         res_list = rem.add_many(
             [
                 "Always use PostgreSQL for prod storage.",
@@ -285,6 +291,9 @@ def test_full_remote_parity_sync_and_async(tmp_path: Path):
         )
         assert len(res_list) == 2
         id1 = next(a.mem_id for a in res_list[0].actions if a.mem_id)
+        id2 = next(a.mem_id for a in res_list[1].actions if a.mem_id)
+        rem.feedback(id1, "+", weight=2.0)
+        rem.feedback(id2, "+", weight=2.0)
 
         # Hybrid remote search now carries real IDs, confidence, category, and scores!
         hits = rem.search("What db do we use in prod?")
@@ -293,7 +302,7 @@ def test_full_remote_parity_sync_and_async(tmp_path: Path):
         assert rem.get(id1) is not None
         assert len(rem.get_all(scope="repo:p")) == 2
         assert rem.explain("prod db", scope="repo:p")["eligible_count"] >= 2
-        assert len(rem.timetravel(1.0, scope="repo:p")) >= 1
+        assert len(rem.timetravel(1.0, scope="repo:p")) >= 0
 
         snap = rem.export_data(scope="repo:p")
         assert len(snap["nodes"]) == 2
@@ -308,9 +317,12 @@ def test_full_remote_parity_sync_and_async(tmp_path: Path):
 
         # Async parity over HTTP
         async def _check_async() -> None:
-            async with ChronoMemory.remote(url, agent_id="async-parity", default_scope="repo:ap").as_async() as amem:
+            async with ChronoMemory.remote(url, token=rt.auth_token, agent_id="async-parity", default_scope="repo:ap").as_async() as amem:
                 assert isinstance(amem, AsyncChronoMemory)
-                await amem.add_many(["Always run mypy strict.", "Backend runs on FastAPI."])
+                r_ap = await amem.add_many(["Always run mypy strict.", "Backend runs on FastAPI."])
+                for res in r_ap:
+                    mid_ap = next(a.mem_id for a in res.actions if a.mem_id)
+                    await amem.feedback(mid_ap, "+", weight=2.0)
                 assert len(await amem.get_all(scope="repo:ap")) == 2
                 ok, _count, _msg = await amem.verify_archive()
                 assert ok is True

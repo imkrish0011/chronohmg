@@ -20,6 +20,7 @@ from ..config import ChronoConfig
 from ..models import SecretDetectedError
 from ..mos import MemoryOS
 from ..redact import scan_and_redact
+from .auth import read_local_token
 from .scope import detect_repo_root, detect_repo_scope, sanitize_scope
 from .sync import MANAGED_START, sync_repo_files
 from .tracker import AgentActivityTracker, derive_checkpoint_path
@@ -195,12 +196,13 @@ def handle_session_start(
 ) -> str:
     """Fetch or build the compact ChronoHMG handoff brief for ``SessionStart`` IDE hooks."""
     resolved_scope = sanitize_scope(scope) if scope else detect_repo_scope(cwd)
+    eff_token = token if token is not None else read_local_token(db_path)
     budget_cap = max(32, int(budget))
     qs = urllib.parse.urlencode({"scope": resolved_scope, "budget": budget_cap, "next_agent": agent_id})
     try:
         data = _http_get_json(
             f"{daemon_url.rstrip('/')}/v1/handoff?{qs}",
-            token=token,
+            token=eff_token,
             agent_id=agent_id,
             timeout=timeout,
         )
@@ -281,6 +283,7 @@ def handle_stop(
     """Extract durable decisions from a ``Stop`` hook payload, scrub secrets, ingest, and refresh ``AGENTS.md``."""
     repo_root = detect_repo_root(cwd)
     resolved_scope = sanitize_scope(scope) if scope else detect_repo_scope(cwd)
+    eff_token = token if token is not None else read_local_token(db_path)
     raw_text = _extract_candidate_text(payload_text)
     candidates = _select_durable_decision_lines(raw_text)
 
@@ -307,7 +310,7 @@ def handle_stop(
             scope=resolved_scope,
             agent_id=agent_id,
             source_tier="inferred",
-            token=token,
+            token=eff_token,
             timeout=timeout,
         )
         if outcome in ("daemon", "embedded"):
@@ -322,7 +325,7 @@ def handle_stop(
         db_path=db_path,
         scope=resolved_scope,
         agent_id=agent_id,
-        token=token,
+        token=eff_token,
         timeout=timeout,
     )
     return {
@@ -380,6 +383,7 @@ def handle_post_commit(
         }
 
     clean_subject = f"Commit: {scan.sanitized}"
+    eff_token = token if token is not None else read_local_token(db_path)
     outcome = _ingest_line(
         clean_subject,
         daemon_url=daemon_url,
@@ -387,7 +391,7 @@ def handle_post_commit(
         scope=resolved_scope,
         agent_id="git-hook",
         source_tier="confirmed",
-        token=token,
+        token=eff_token,
         timeout=timeout,
     )
     synced = _refresh_agents_md_if_managed(
@@ -396,7 +400,7 @@ def handle_post_commit(
         db_path=db_path,
         scope=resolved_scope,
         agent_id="git-hook",
-        token=token,
+        token=eff_token,
         timeout=timeout,
     )
     return {

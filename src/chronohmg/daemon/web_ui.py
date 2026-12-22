@@ -2249,11 +2249,12 @@ _TEMPLATE = r"""<!DOCTYPE html>
 
   function apiFetch(path, opts) {
     opts = opts || {};
-    var headers = Object.assign({ 'X-ChronoHMG-Agent': 'web-ui' }, opts.headers || {});
+    var headers = Object.assign({ 'X-ChronoHMG-Agent': 'web-ui', 'X-ChronoHMG-UI': '1' }, opts.headers || {});
     if (state.token) headers['Authorization'] = 'Bearer ' + state.token;
     if (opts.body && !headers['Content-Type']) headers['Content-Type'] = 'application/json';
     return fetch(path, {
       method: opts.method || 'GET',
+      credentials: 'same-origin',
       headers: headers,
       body: opts.body
     }).then(function (resp) {
@@ -3042,10 +3043,10 @@ _TEMPLATE = r"""<!DOCTYPE html>
     if (!state.live || !window.fetch || !window.TextDecoder) return;
     var ctrl = new AbortController();
     state.sseAbort = ctrl;
-    var headers = { 'X-ChronoHMG-Agent': 'web-ui' };
+    var headers = { 'X-ChronoHMG-Agent': 'web-ui', 'X-ChronoHMG-UI': '1' };
     if (state.token) headers['Authorization'] = 'Bearer ' + state.token;
 
-    fetch('/v1/stream', { headers: headers, signal: ctrl.signal })
+    fetch('/v1/stream', { credentials: 'same-origin', headers: headers, signal: ctrl.signal })
       .then(function (resp) {
         if (!resp.ok || !resp.body) throw new Error('SSE unavailable');
         state.sseConnected = true;

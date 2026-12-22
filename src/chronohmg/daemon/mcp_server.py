@@ -192,8 +192,10 @@ class _HTTPBackend:
         agent_id: str | None = None,
         timeout: float = 15.0,
     ) -> None:
+        from .auth import read_local_token
+
         self.base_url = base_url.rstrip("/")
-        self.auth_token = auth_token
+        self.auth_token = auth_token if auth_token is not None else read_local_token()
         self.agent_id = agent_id
         self.timeout = timeout
 

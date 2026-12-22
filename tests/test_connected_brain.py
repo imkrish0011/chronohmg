@@ -305,8 +305,9 @@ def test_brutal_token_exhaustion_handoff_e2e(tmp_path: Path):
     )
     try:
         _wait_for_health(base_url, timeout=10.0)
+        tok = (tmp_path / "daemon.token").read_text(encoding="utf-8").strip()
 
-        # --- Agent 1: codex ingests rules + saves handoff checkpoint ---
+        # --- Agent 1: codex ingests rules (capped to inferred until corroborated) + saves handoff checkpoint ---
         code, ing_lint, _ = _http_req(
             f"{base_url}/v1/ingest",
             method="POST",
@@ -316,11 +317,18 @@ def test_brutal_token_exhaustion_handoff_e2e(tmp_path: Path):
                 "scope": "repo:billing",
                 "agent_id": "codex",
             },
+            token=tok,
         )
         assert code == 200
         lint_mem_id = ing_lint["actions"][0]["mem_id"]
+        _http_req(
+            f"{base_url}/v1/feedback",
+            method="POST",
+            body={"mem_id": lint_mem_id, "direction": "+", "weight": 2.0},
+            token=tok,
+        )
 
-        code, _, _ = _http_req(
+        code, ing_jwt, _ = _http_req(
             f"{base_url}/v1/ingest",
             method="POST",
             body={
@@ -329,8 +337,16 @@ def test_brutal_token_exhaustion_handoff_e2e(tmp_path: Path):
                 "scope": "repo:billing",
                 "agent_id": "codex",
             },
+            token=tok,
         )
         assert code == 200
+        jwt_mem_id = ing_jwt["actions"][0]["mem_id"]
+        _http_req(
+            f"{base_url}/v1/feedback",
+            method="POST",
+            body={"mem_id": jwt_mem_id, "direction": "+", "weight": 2.0},
+            token=tok,
+        )
 
         code, ho_codex, _ = _http_req(
             f"{base_url}/v1/handoff",
@@ -343,11 +359,12 @@ def test_brutal_token_exhaustion_handoff_e2e(tmp_path: Path):
                 "scope": "repo:billing",
                 "agent_id": "codex",
             },
+            token=tok,
         )
         assert code == 200 and ho_codex["ok"] is True
 
         # --- Agent 2: claude-code resumes via MCP (zero copy-paste!), updates ruff -> biome, saves new checkpoint ---
-        claude_mcp = MCPServer(daemon_url=base_url, default_scope="repo:billing", agent_id="claude-code")
+        claude_mcp = MCPServer(daemon_url=base_url, auth_token=tok, default_scope="repo:billing", agent_id="claude-code")
         res_claude = _run_mcp_stdio_calls(
             claude_mcp,
             [(1, "memory_handoff_resume", {"scope": "repo:billing", "budget": 480, "next_agent": "claude-code"})],
@@ -371,6 +388,7 @@ def test_brutal_token_exhaustion_handoff_e2e(tmp_path: Path):
                 "scope": "repo:billing",
                 "agent_id": "claude-code",
             },
+            token=tok,
         )
         assert code == 200 and rep_res["status"] == "replaced"
 
@@ -395,7 +413,7 @@ def test_brutal_token_exhaustion_handoff_e2e(tmp_path: Path):
         assert save_claude[2]["result"]["isError"] is False
 
         # --- Agent 3: opencode resumes via MCP -> sees claude-code's latest checkpoint, NOT stale ruff rule ---
-        opencode_mcp = MCPServer(daemon_url=base_url, default_scope="repo:billing", agent_id="opencode")
+        opencode_mcp = MCPServer(daemon_url=base_url, auth_token=tok, default_scope="repo:billing", agent_id="opencode")
         res_oc = _run_mcp_stdio_calls(
             opencode_mcp,
             [(1, "memory_handoff_resume", {"scope": "repo:billing", "budget": 480, "next_agent": "opencode"})],
@@ -408,7 +426,7 @@ def test_brutal_token_exhaustion_handoff_e2e(tmp_path: Path):
         assert "We use ruff instead of flake8 in CI." not in oc_text
 
         # --- Agent 4: antigravity recalls updated decision within budget + CNE 0-token bypass ---
-        ag_mcp = MCPServer(daemon_url=base_url, default_scope="repo:billing", agent_id="antigravity")
+        ag_mcp = MCPServer(daemon_url=base_url, auth_token=tok, default_scope="repo:billing", agent_id="antigravity")
         res_ag = _run_mcp_stdio_calls(
             ag_mcp,
             [
@@ -427,6 +445,7 @@ def test_brutal_token_exhaustion_handoff_e2e(tmp_path: Path):
             f"{base_url}/v1/sync",
             method="POST",
             body={"repo_dir": str(repo_dir), "scope": "repo:billing", "budget": 480, "agent_id": "cursor"},
+            token=tok,
         )
         assert code == 200 and sync1["ok"] is True
         agents_md_1 = (repo_dir / "AGENTS.md").read_text(encoding="utf-8")
@@ -445,6 +464,7 @@ def test_brutal_token_exhaustion_handoff_e2e(tmp_path: Path):
             f"{base_url}/v1/sync",
             method="POST",
             body={"repo_dir": str(repo_dir), "scope": "repo:billing", "budget": 480, "agent_id": "cursor"},
+            token=tok,
         )
         assert code == 200 and sync2["ok"] is True
         assert sync2["files"]["AGENTS.md"]["status"] == "unchanged"
@@ -453,7 +473,7 @@ def test_brutal_token_exhaustion_handoff_e2e(tmp_path: Path):
         assert (repo_dir / ".cursor" / "rules" / "chronohmg.mdc").read_text(encoding="utf-8") == mdc_1
 
         # --- Verify /v1/agents reports all participating agents with real counts & timestamps ---
-        code, agents_resp, _ = _http_req(f"{base_url}/v1/agents")
+        code, agents_resp, _ = _http_req(f"{base_url}/v1/agents", token=tok)
         assert code == 200
         by_agent = {a["agent_id"]: a for a in agents_resp["agents"]}
         for expected_agent in ("codex", "claude-code", "opencode", "antigravity"):
@@ -469,7 +489,7 @@ def test_brutal_token_exhaustion_handoff_e2e(tmp_path: Path):
         assert agents_resp["footprint"]["db_bytes"] > 0
 
         # --- Cross-repo isolation: repo:other MUST NOT see repo:billing checkpoint or facts ---
-        code, ho_other, _ = _http_req(f"{base_url}/v1/handoff?scope=repo:other&next_agent=verifier")
+        code, ho_other, _ = _http_req(f"{base_url}/v1/handoff?scope=repo:other&next_agent=verifier", token=tok)
         assert code == 200
         assert ho_other["checkpoint"] is None
         assert "Auth migration" not in ho_other["prompt"]
@@ -480,13 +500,14 @@ def test_brutal_token_exhaustion_handoff_e2e(tmp_path: Path):
             f"{base_url}/v1/recall",
             method="POST",
             body={"query": "What CI linter and auth do we use?", "scope": "repo:other", "force_retrieve": True},
+            token=tok,
         )
         assert code == 200
         assert "biome" not in rec_other["context"].lower()
         assert "JWT" not in rec_other["context"]
 
         # Verify /v1/stats additive keys
-        code, stats, _ = _http_req(f"{base_url}/v1/stats")
+        code, stats, _ = _http_req(f"{base_url}/v1/stats", token=tok)
         assert code == 200
         assert stats["connected_agents_count"] >= 4
         assert stats["footprint"]["total_bytes"] > 0
@@ -524,13 +545,14 @@ def test_secrets_blocked_across_http_mcp_hooks_and_sync(tmp_path: Path):
                     "scope": "repo:sec-repo",
                     "agent_id": "codex",
                 },
+                token=runtime.auth_token,
             )
             assert code == 400 and resp["error"] == "secret_blocked"
             assert label in resp["rules"]
             assert key not in json.dumps(resp)
 
         # MCP memory_handoff_save blocks secrets cleanly
-        mcp = MCPServer(daemon_url=base, default_scope="repo:sec-repo", agent_id="claude-code")
+        mcp = MCPServer(daemon_url=base, auth_token=runtime.auth_token, default_scope="repo:sec-repo", agent_id="claude-code")
         mcp_out = _run_mcp_stdio_calls(
             mcp,
             [
@@ -910,24 +932,24 @@ def test_low_memory_compaction_and_archive_verification(tmp_path: Path):
                 logical_clock=mem.store.get_clock(),
             )
 
-            _, stats_before, _ = _http_req(f"{base}/v1/stats")
+            _, stats_before, _ = _http_req(f"{base}/v1/stats", token=runtime.auth_token)
             hot_before = stats_before["hot_l0_total"]
             assert hot_before >= 600
 
-            code, compact_res, _ = _http_req(f"{base}/v1/compact", method="POST", body={"force": True})
+            code, compact_res, _ = _http_req(f"{base}/v1/compact", method="POST", body={"force": True}, token=runtime.auth_token)
             assert code == 200 and compact_res["evicted"] > 400
 
-            _, stats_after, _ = _http_req(f"{base}/v1/stats")
+            _, stats_after, _ = _http_req(f"{base}/v1/stats", token=runtime.auth_token)
             assert stats_after["hot_l0_total"] < hot_before * 0.25
             assert stats_after["cold_archived"] > 400
             assert stats_after["footprint"]["cold_bytes"] > 0
 
-            code, verify_res, _ = _http_req(f"{base}/v1/verify-archive")
+            code, verify_res, _ = _http_req(f"{base}/v1/verify-archive", token=runtime.auth_token)
             assert code == 200 and verify_res["ok"] is True
             assert verify_res["records"] == stats_after["cold_archived"]
 
             # Handoff checkpoint & high-confidence constraint remain intact post-compaction
-            code, ho_after, _ = _http_req(f"{base}/v1/handoff?scope=repo:alpha&budget=480&next_agent=claude-code")
+            code, ho_after, _ = _http_req(f"{base}/v1/handoff?scope=repo:alpha&budget=480&next_agent=claude-code", token=runtime.auth_token)
             assert code == 200
             assert "Latency optimization" in ho_after["prompt"]
             assert "100ms" in ho_after["prompt"]

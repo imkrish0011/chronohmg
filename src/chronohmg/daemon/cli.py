@@ -20,6 +20,7 @@ from .. import __version__
 from ..config import ChronoConfig
 from ..models import ChronoHMGError, SecretDetectedError
 from ..mos import MemoryOS
+from .auth import read_local_token
 from .clients import build_all_ide_configs, connect_clients, disconnect_clients, get_client_statuses
 from .config import DaemonConfig
 from .dashboard import run_dashboard
@@ -190,7 +191,7 @@ def _format_sync_report(report: dict[str, Any]) -> str:
 def _handle_handoff_save(args: argparse.Namespace, cfg: DaemonConfig) -> int:
     url = (args.url or cfg.base_url).rstrip("/")
     db = args.db or cfg.db_path
-    token = args.token if args.token is not None else cfg.auth_token
+    token = args.token if args.token is not None else (cfg.auth_token or read_local_token(getattr(args, "db", None) or cfg.db_path))
     scope = sanitize_scope(args.scope) if args.scope else detect_repo_scope(os.getcwd())
     agent_id = args.agent_id or cfg.default_agent_id
 
@@ -269,7 +270,7 @@ def _handle_handoff_save(args: argparse.Namespace, cfg: DaemonConfig) -> int:
 def _handle_handoff_resume(args: argparse.Namespace, cfg: DaemonConfig) -> int:
     url = (args.url or cfg.base_url).rstrip("/")
     db = args.db or cfg.db_path
-    token = args.token if args.token is not None else cfg.auth_token
+    token = args.token if args.token is not None else (cfg.auth_token or read_local_token(getattr(args, "db", None) or cfg.db_path))
     scope = sanitize_scope(args.scope) if args.scope else detect_repo_scope(os.getcwd())
 
     if _should_use_http(args.url, args.db, url):
@@ -313,7 +314,7 @@ def _handle_hook(args: argparse.Namespace, cfg: DaemonConfig) -> int:
     try:
         url = (args.url or cfg.base_url).rstrip("/")
         db = args.db or cfg.db_path
-        token = args.token if args.token is not None else cfg.auth_token
+        token = args.token if args.token is not None else (cfg.auth_token or read_local_token(getattr(args, "db", None) or cfg.db_path))
         agent_id = args.agent_id or "claude-code"
 
         if args.hook_cmd == "session-start":
@@ -551,7 +552,7 @@ def main(argv: list[str] | None = None) -> int:
             url = args.url or cfg.base_url
             db = args.db or cfg.db_path
             scope = args.scope or cfg.default_scope
-            token = args.token if args.token is not None else cfg.auth_token
+            token = args.token if args.token is not None else (cfg.auth_token or read_local_token(getattr(args, "db", None) or cfg.db_path))
             agent_id = args.agent_id
 
             if not args.standalone and daemon_is_alive(url):
@@ -583,7 +584,7 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.cmd == "top":
             url = args.url or cfg.base_url
-            token = args.token if args.token is not None else cfg.auth_token
+            token = args.token if args.token is not None else (cfg.auth_token or read_local_token(getattr(args, "db", None) or cfg.db_path))
             if args.db:
                 return run_dashboard(db_path=args.db, interval=args.interval, once=args.once)
             return run_dashboard(daemon_url=url, auth_token=token, interval=args.interval, once=args.once)
@@ -650,7 +651,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.cmd == "doctor":
             url = args.url or cfg.base_url
             db = args.db or cfg.db_path
-            token = args.token if args.token is not None else cfg.auth_token
+            token = args.token if args.token is not None else (cfg.auth_token or read_local_token(getattr(args, "db", None) or cfg.db_path))
             report = run_doctor(
                 daemon_url=url,
                 db_path=db,
@@ -667,7 +668,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.cmd == "sync":
             url = (args.url or cfg.base_url).rstrip("/")
             db = args.db or cfg.db_path
-            token = args.token if args.token is not None else cfg.auth_token
+            token = args.token if args.token is not None else (cfg.auth_token or read_local_token(getattr(args, "db", None) or cfg.db_path))
             repo_dir = args.repo_dir or os.getcwd()
             if _should_use_http(args.url, args.db, url):
                 payload: dict[str, Any] = {
