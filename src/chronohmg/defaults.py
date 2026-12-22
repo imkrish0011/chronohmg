@@ -135,19 +135,30 @@ _RULE_PATTERNS: list[tuple[re.Pattern[str], str, str, str, float, bool]] = [
     (re.compile(r"(?i)\b(?:i work at|working at|employed at|my role is|my job title is)\b"), "Personal", "profile", "user.role", 0.86, False),
     (re.compile(r"(?i)\b(?:move|push|reschedule|shift)\b.*\bdeadline\b.*\bto\b"), "Goal", "schedule", "project.deadline", 0.92, True),
     (re.compile(r"(?i)\b(?:deadline|due(?:\s+date)?|submission)\s+(?:is|on|by)\b"), "Goal", "schedule", "project.deadline", 0.88, False),
-    (re.compile(r"(?i)\b(?:migrated|switched)\s+(?:from\s+\S+\s+)?to\s+(\S+)"), "Project", "architecture", "tech.stack", 0.92, True),
-    (re.compile(r"(?i)\b(?:use|using|prefer|prefers)\b.*\b(python|go|gin|fastapi|flask|django|rust|typescript|node|java|postgresql|postgres|mysql|sqlite|mongodb|redis|concise|typed|typing|vim|neovim|bun|pnpm|uv|drizzle|prisma|ruff)\b"), "Preference", "architecture", "tech.preference", 0.86, False),
+    (re.compile(r"(?i)\b(?:migrated|switched)\b[^.]{0,60}\bto\s+(\S+)"), "Project", "architecture", "tech.stack", 0.92, True),
+    (re.compile(r"(?i)\b(?:next\s+step(?:\s*[:\-]|s?\s+is)|next\s+thing\s+to\s+do|remaining\s+work\s*:|todo\s*:|follow[- ]?up\s*:)"), "Goal", "schedule", "", 0.88, False),
+    (re.compile(r"(?i)\b(?:don'?t|do\s+not|must\s+not)\s+(?:touch|edit|modify|change|break|delete|remove|push|commit|alter|overwrite|drop|use|give|suggest|write|log|store|expose)\b"), "Constraint", "constraints", "", 0.90, False),
+    (re.compile(r"(?i)\b(?:leave|keep)\s+\S+\s+(?:untouched|unchanged|frozen)\b"), "Constraint", "constraints", "", 0.88, False),
+    (re.compile(r"(?i)\b(?:stop\s+(?:giving|using|suggesting|writing|doing|touching)|avoid|hate)\b"), "Constraint", "constraints", "", 0.88, False),
+    # Hinglish / code-mixed Roman-Hindi rules (SOV word order)
+    (re.compile(r"(?i)\bko\s+mat\s+(?:chhedna|badalna|hatana|touch|delete)\b"), "Constraint", "constraints", "", 0.89, False),
+    (re.compile(r"(?i)\b(?:hum|ham)\b.*\b(?:use\s+kar(?:te|o|na|enge)|rakhte|rakho|chalate|chalao)\b"), "Preference", "architecture", "tech.preference", 0.87, False),
+    (re.compile(r"(?i)\bke\s+liye\b.*\b(?:use\s+kar(?:te|o|na|enge)|rakhte|rakho|chalate|chalao)\b"), "Preference", "architecture", "tech.preference", 0.87, False),
+    # File + line number findings (bugs, crashes, traces — English & Hinglish)
+    (re.compile(r"(?i)\b[A-Za-z0-9_./\\-]+\.(?:py|ts|tsx|js|jsx|go|rs|java|kt|sql|sh|ps1|toml|ya?ml|json)(?::\d+|.{0,30}\bline\s+\d+\b)"), "Project", "debugging", "", 0.86, False),
+    (re.compile(r"(?i)\b(?:use|using|prefer|prefers)\b.*\b(python|go|gin|fastapi|flask|django|rust|typescript|node|java|postgresql|postgres|mysql|sqlite|mongodb|redis|concise|typed|typing|vim|neovim|bun|pnpm|npm|yarn|uv|poetry|pip|cargo|drizzle|prisma|ruff)\b"), "Preference", "architecture", "tech.preference", 0.86, False),
     (re.compile(r"(?i)\b(?:instead of)\b"), "Preference", "architecture", "", 0.86, False),
     (re.compile(r"(?i)\b(?:tests?\s+run|test\s+runner|pytest|unittest|jest|vitest)\b"), "Preference", "architecture", "repo.test_cmd", 0.86, False),
-    (re.compile(r"(?i)\b(?:backend|frontend|framework|database|db|orm|guide|advisor|mentor|manager|lead)\s+(?:is|uses|runs on)\b"), "Project", "architecture", "tech.stack", 0.88, False),
+    (re.compile(r"(?i)\b(?:backend|frontend|framework|database|db|orm|cache|guide|advisor|mentor|manager|lead)\s+(?:is|uses|runs on)\b"), "Project", "architecture", "tech.stack", 0.88, False),
     (re.compile(r"(?i)\b(?:runs?\s+at|hosted\s+on|deployed\s+(?:on|to|at)|points?\s+to|bound\s+(?:to|strictly\s+to)|stored\s+in|served\s+(?:from|at)|built\s+with|written\s+in|listening\s+on)\b"), "Project", "deployment", "", 0.84, False),
     (re.compile(r"(?i)\b(?:separate\s+from|lives?\s+in\s+repo|endpoint\s+is|port\s+is|cname|repository\s+\S+/\S+)\b"), "Project", "architecture", "", 0.84, False),
     (re.compile(r"(?i)\b(?:i am on|i'm on|running on|my os is)\s+(windows|linux|macos|ubuntu|mac|powershell|bash|zsh)\b"), "Environment", "environment", "user.env", 0.90, False),
-    (re.compile(r"(?i)\b(?:stop\s+(?:giving|using|suggesting|writing|doing)|don'?t\s+(?:use|give|suggest)|do not\s+(?:use|give|suggest)|avoid|hate)\b"), "Constraint", "constraints", "", 0.88, False),
     (re.compile(r"(?i)\b(?:keep|format|enable|disable|enforce|require|standardized?)\b.*\b(?:formatted|strict|enabled|disabled|rfc\s*\d+|json|xml|typed|lint|mode|errors?|responses?|logs?|auth|ssl|tls)\b"), "Constraint", "architecture", "", 0.87, False),
     (re.compile(r"(?i)\b(?:allergic|allergy)\s+to\s+([a-z ]+)"), "Personal", "health", "user.allergy", 0.95, False),
     (re.compile(r"(?i)\bsla\b|\blatency\b|<\s*\d+\s*ms"), "Constraint", "architecture", "project.sla", 0.90, False),
-    (re.compile(r"(?i)\b(always|never|must|strictly|rule|primary|standard|production)\b"), "Decision", "architecture", "", 0.86, False),
+    # Imperative / policy directives (exclude narrative past-tense "I/He/It/We never got/saw/worked...")
+    (re.compile(r"(?i)\b(?:always|must|strictly|rule|primary|standard|production)\b"), "Decision", "architecture", "", 0.86, False),
+    (re.compile(r"(?i)(?:^|[,;:]\s*|\b(?:please|we\s+must|you\s+must|should|rule\s*:)\s*)never\s+(?!got\b|saw\b|seen\b|liked\b|worked\b|replied\b|thought\b|had\b|went\b|did\b|was\b|were\b|heard\b|knew\b|tried\b|understood\b|finished\b|ran\b|used\s+to\b)[a-z]"), "Decision", "constraints", "", 0.86, False),
 ]
 _CHATTER_WORDS = ("weather", "coffee", "chai", "lunch", "nice day", "weekend demo", "listen to music", "movie night", "grabbed a cup")
 
@@ -183,6 +194,8 @@ class RuleExtractor:
                 if detected_slot == "tech.stack" or detected_slot == "tech.preference":
                     if any(w in low for w in ("postgres", "mysql", "sqlite", "mongo", "database", "db")):
                         detected_slot = "db.primary"
+                    elif any(w in low for w in ("pnpm", "npm", "yarn", "bun", "poetry", "pipenv", "uv ")):
+                        detected_slot = "repo.package_manager"
                     elif any(w in low for w in ("fastapi", "flask", "django", "gin", "express", "backend", "api")):
                         detected_slot = "backend.framework"
                     elif any(w in low for w in ("vim", "neovim", "vscode", "cursor", "editor")):
@@ -235,6 +248,7 @@ _GENERAL_CORE_RE = re.compile(
 _PERSONAL_CUE_RE = re.compile(
     r"(?i)\b(my |mine|our |we |i |i'm|i am|did i|do i|where do i|what stack|which stack|my repo|my project|"
     r"my city|my job|my database|my backend|my framework|my sla|my rule|my preference|my allergy|"
+    r"package manager|test runner|test command|linter|formatter|bundler|ci linter|database|framework|"
     r"remember|earlier|last week|previous|migrate|migrated|next checklist|deadline|atlas|local meetup)\b"
 )
 

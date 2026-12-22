@@ -243,10 +243,11 @@ def _ingest_line(
     source_tier: str,
     token: str | None,
     timeout: float,
-) -> str:
-    """Ingest one already-sanitized line via daemon HTTP or embedded WAL fallback."""
+) -> tuple[str, int, int]:
+    """Ingest one line via daemon HTTP or embedded WAL; returns ``(mode, stored_count, dropped_count)``."""
+    stored_statuses = {"activated", "staged", "replaced", "corroborated", "forked"}
     try:
-        _http_post_json(
+        resp = _http_post_json(
             f"{daemon_url.rstrip('/')}/v1/ingest",
             {
                 "text": text,
@@ -258,23 +259,28 @@ def _ingest_line(
             agent_id=agent_id,
             timeout=timeout,
         )
-        return "daemon"
+        acts = resp.get("actions") or []
+        stored = sum(1 for a in acts if isinstance(a, dict) and a.get("status") in stored_statuses)
+        dropped = sum(1 for a in acts if isinstance(a, dict) and a.get("status") == "dropped")
+        return "daemon", stored, dropped
     except urllib.error.HTTPError as exc:
         if exc.code == 400:
-            return "rejected"
+            return "rejected", 0, 0
     except (urllib.error.URLError, OSError, ValueError, json.JSONDecodeError):
         pass
 
     if not _can_open_embedded_db(db_path):
-        return "offline"
+        return "offline", 0, 0
     try:
         with MemoryOS(db_path=db_path, config=ChronoConfig()) as mem:
-            mem.ingest(text, scope=scope, agent_id=agent_id, source_tier=source_tier)
-        return "embedded"
+            res = mem.ingest(text, scope=scope, agent_id=agent_id, source_tier=source_tier)
+        stored = sum(1 for a in res.actions if a.status in stored_statuses)
+        dropped = sum(1 for a in res.actions if a.status == "dropped")
+        return "embedded", stored, dropped
     except SecretDetectedError:
-        return "rejected"
+        return "rejected", 0, 0
     except Exception:
-        return "error"
+        return "error", 0, 0
 
 
 def handle_stop(
@@ -316,6 +322,7 @@ def handle_stop(
     candidates = _select_durable_decision_lines(raw_text)
 
     ingested = 0
+    dropped = 0
     skipped_secrets = 0
     blocked_rules: list[str] = []
     mode = "skipped"
@@ -331,7 +338,7 @@ def handle_stop(
         clean_line = scan.sanitized.strip()
         if not clean_line:
             continue
-        outcome = _ingest_line(
+        outcome, stored_n, dropped_n = _ingest_line(
             clean_line,
             daemon_url=daemon_url,
             db_path=db_path,
@@ -342,7 +349,8 @@ def handle_stop(
             timeout=timeout,
         )
         if outcome in ("daemon", "embedded"):
-            ingested += 1
+            ingested += stored_n
+            dropped += dropped_n
             mode = outcome
         elif mode == "skipped":
             mode = outcome
@@ -360,6 +368,7 @@ def handle_stop(
         "ok": True,
         "scope": resolved_scope,
         "ingested": ingested,
+        "dropped": dropped,
         "candidates": len(candidates),
         "skipped_secrets": skipped_secrets,
         "blocked_rules": blocked_rules,
@@ -484,7 +493,7 @@ def handle_post_commit(
 
     clean_subject = f"Commit: {scan.sanitized}"
     eff_token = token if token is not None else read_local_token(db_path)
-    outcome = _ingest_line(
+    outcome, stored_n, _dropped_n = _ingest_line(
         clean_subject,
         daemon_url=daemon_url,
         db_path=db_path,
@@ -505,9 +514,9 @@ def handle_post_commit(
     )
     return {
         "ok": True,
-        "status": "ingested" if outcome in ("daemon", "embedded") else outcome,
+        "status": "ingested" if stored_n > 0 else outcome,
         "scope": resolved_scope,
-        "ingested": 1 if outcome in ("daemon", "embedded") else 0,
+        "ingested": stored_n,
         "mode": outcome,
         "synced": synced,
     }

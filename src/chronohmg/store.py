@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import sqlite3
 import threading
 from typing import Any, Iterable, Iterator
@@ -265,6 +266,15 @@ class HMGStore:
             self._conn.execute("PRAGMA journal_mode = WAL;")
             self._conn.execute("PRAGMA synchronous = NORMAL;")
         self._conn.executescript(_DDL)
+        self._fts_enabled = False
+        try:
+            self._conn.execute(
+                "CREATE VIRTUAL TABLE IF NOT EXISTS memories_fts "
+                "USING fts5(id UNINDEXED, pi, scope UNINDEXED, tokenize='porter unicode61')"
+            )
+            self._fts_enabled = True
+        except sqlite3.OperationalError:
+            self._fts_enabled = False
         self._conn.commit()
 
         # Meta initialization & embedder mismatch safety gate
@@ -410,6 +420,13 @@ class HMGStore:
                     node.archived_children,
                 ),
             )
+            if self._fts_enabled:
+                self._conn.execute("DELETE FROM memories_fts WHERE id = ?", (node.id,))
+                if node.layer == 0 and node.state == LifecycleState.ACTIVE:
+                    self._conn.execute(
+                        "INSERT INTO memories_fts(id, pi, scope) VALUES (?, ?, ?)",
+                        (node.id, node.pi, node.scope),
+                    )
             self._maybe_commit()
 
     def get_node(self, mem_id: str) -> MemoryNode | None:
@@ -1071,6 +1088,33 @@ class HMGStore:
                 "logical_clock": self.get_clock(),
                 "embed_model_id": self.get_meta("embed_model_id"),
             }
+
+    def fts_search(self, query: str, *, limit: int = 20) -> list[tuple[str, float]]:
+        """Run optional SQLite FTS5 keyword search returning ``(mem_id, score_0_1)`` pairs."""
+        if not self._fts_enabled:
+            return []
+        terms = [t for t in re.findall(r"[A-Za-z0-9_]+", query.lower()) if len(t) >= 2 and t not in {
+            "the", "and", "for", "with", "what", "which", "where", "when", "how", "why",
+            "are", "was", "were", "does", "did", "can", "use", "our", "your", "this", "that",
+        }]
+        if not terms:
+            return []
+        fts_query = " OR ".join(f'"{t}"' for t in terms[:12])
+        with self._lock:
+            try:
+                rows = self._conn.execute(
+                    "SELECT id, bm25(memories_fts) AS rank FROM memories_fts WHERE memories_fts MATCH ? ORDER BY rank ASC LIMIT ?",
+                    (fts_query, max(1, int(limit))),
+                ).fetchall()
+            except sqlite3.OperationalError:
+                return []
+        out: list[tuple[str, float]] = []
+        for r in rows:
+            raw_rank = float(r["rank"]) if r["rank"] is not None else 0.0
+            # SQLite FTS5 bm25() returns smaller (more negative) numbers for stronger matches.
+            score = 1.0 / (1.0 + max(0.0, raw_rank + 5.0)) if raw_rank < 0 else (1.0 / (1.0 + raw_rank))
+            out.append((str(r["id"]), min(1.0, max(0.05, score))))
+        return out
 
     def upsert_session_checkpoint(self, cp: dict[str, Any]) -> None:
         """Persist a session handoff checkpoint separately from long-term memory nodes."""

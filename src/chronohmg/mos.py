@@ -427,6 +427,7 @@ class MemoryOS:
                 "auth.policy": "auth authentication security jwt",
                 "editor.primary": "editor ide coding",
                 "repo.test_cmd": "tests test runner pytest",
+                "repo.package_manager": "package manager pnpm npm yarn bun",
             }
             hint = slot_hints.get(slot_key, slot_key.replace(".", " "))
             embed_text = f"{norm_pi} {hint}"
@@ -882,6 +883,22 @@ class MemoryOS:
         for mid, vec in eligible_items:
             sim = max(0.0, cosine_unit(q_vec, vec))
             scored_seeds.append((sim, mid))
+        # Hybrid keyword fusion via SQLite FTS5 (when compiled into sqlite3)
+        if hasattr(self.store, "fts_search"):
+            fts_hits = self.store.fts_search(query, limit=max(self.cfg.seed_k * 2, 16))
+            if fts_hits:
+                eligible_set = {mid for mid, _v in eligible_items}
+                existing_idx = {mid: idx for idx, (_s, mid) in enumerate(scored_seeds)}
+                for fid, bm_score in fts_hits:
+                    if fid not in eligible_set:
+                        continue
+                    boosted = min(1.0, 0.35 + 0.55 * bm_score)
+                    if fid in existing_idx:
+                        idx = existing_idx[fid]
+                        old_s, old_m = scored_seeds[idx]
+                        scored_seeds[idx] = (max(old_s, boosted), old_m)
+                    else:
+                        scored_seeds.append((boosted, fid))
         scored_seeds.sort(key=lambda x: (-x[0], x[1]))
 
         top_k = scored_seeds[: self.cfg.seed_k]
