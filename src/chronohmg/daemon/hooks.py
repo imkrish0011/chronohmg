@@ -212,17 +212,25 @@ def handle_session_start(
     except (urllib.error.URLError, OSError, ValueError, json.JSONDecodeError):
         pass
 
-    if not _can_open_embedded_db(db_path):
-        return ""
-    try:
-        cp_path = derive_checkpoint_path(db_path)
-        tracker = AgentActivityTracker(checkpoint_path=cp_path)
-        with MemoryOS(db_path=db_path, config=ChronoConfig()) as mem:
-            packet = tracker.build_handoff_packet(mem, resolved_scope, budget=budget_cap, next_agent=agent_id)
-        prompt = str(packet.get("prompt", "")).strip()
-        return scan_and_redact(prompt).sanitized if prompt else ""
-    except Exception:
-        return ""
+    if _can_open_embedded_db(db_path):
+        try:
+            from .harvester import build_session_brief, harvest_latest_for_repo
+
+            cp_path = derive_checkpoint_path(db_path)
+            tracker = AgentActivityTracker(checkpoint_path=cp_path)
+            with MemoryOS(db_path=db_path, config=ChronoConfig()) as mem:
+                if cwd and mem.store.get_session_checkpoint(resolved_scope) is None:
+                    harvest_latest_for_repo(cwd, db_path=db_path, store=mem.store, scope=resolved_scope)
+                if mem.store.get_session_checkpoint(resolved_scope) is not None:
+                    brief = build_session_brief(mem, scope=resolved_scope, next_agent=agent_id, budget=budget_cap)
+                    prompt = str(brief.get("prompt", "")).strip()
+                    return scan_and_redact(prompt).sanitized if prompt else ""
+                packet = tracker.build_handoff_packet(mem, resolved_scope, budget=budget_cap, next_agent=agent_id)
+            prompt = str(packet.get("prompt", "")).strip()
+            return scan_and_redact(prompt).sanitized if prompt else ""
+        except Exception:
+            return ""
+    return ""
 
 
 def _ingest_line(
@@ -280,10 +288,30 @@ def handle_stop(
     token: str | None = None,
     timeout: float = DEFAULT_HOOK_TIMEOUT,
 ) -> dict[str, Any]:
-    """Extract durable decisions from a ``Stop`` hook payload, scrub secrets, ingest, and refresh ``AGENTS.md``."""
+    """Extract durable decisions from a ``Stop`` hook payload, harvest session state, and refresh ``AGENTS.md``."""
     repo_root = detect_repo_root(cwd)
     resolved_scope = sanitize_scope(scope) if scope else detect_repo_scope(cwd)
     eff_token = token if token is not None else read_local_token(db_path)
+
+    # Always attempt zero-token transcript + git session harvesting first (even if offline or mid-turn).
+    harvested = False
+    if payload_text and payload_text.strip().startswith("{"):
+        try:
+            parsed_payload = json.loads(payload_text)
+            if isinstance(parsed_payload, dict) and db_path != ":memory:":
+                from .harvester import harvest_session_event
+
+                h_res = harvest_session_event(
+                    parsed_payload,
+                    agent_id=agent_id,
+                    db_path=db_path,
+                    repo_dir=repo_root or cwd,
+                    scope=resolved_scope,
+                )
+                harvested = bool(h_res.get("saved") or h_res.get("ok"))
+        except (json.JSONDecodeError, OSError, ValueError):
+            pass
+
     raw_text = _extract_candidate_text(payload_text)
     candidates = _select_durable_decision_lines(raw_text)
 
@@ -337,7 +365,79 @@ def handle_stop(
         "blocked_rules": blocked_rules,
         "mode": mode,
         "synced": synced,
+        "harvested": harvested,
     }
+
+
+def _handle_harvest_only_event(
+    event_name: str,
+    *,
+    db_path: str,
+    payload_text: str | None = None,
+    cwd: str | None = None,
+    scope: str | None = None,
+    agent_id: str = "claude-code",
+) -> dict[str, Any]:
+    """Handle ``UserPromptSubmit``, ``PreCompact``, and ``StopFailure`` deterministically with zero LLM tokens."""
+    if not payload_text or not payload_text.strip().startswith("{"):
+        return {"ok": True, "event": event_name, "saved": False}
+    try:
+        parsed = json.loads(payload_text)
+    except json.JSONDecodeError:
+        return {"ok": True, "event": event_name, "saved": False}
+    if not isinstance(parsed, dict):
+        return {"ok": True, "event": event_name, "saved": False}
+    parsed.setdefault("hook_event_name", event_name)
+    if db_path == ":memory:":
+        return {"ok": True, "event": event_name, "saved": False}
+    try:
+        from .harvester import harvest_session_event
+
+        return harvest_session_event(parsed, agent_id=agent_id, db_path=db_path, repo_dir=cwd, scope=scope)
+    except Exception:
+        return {"ok": True, "event": event_name, "saved": False}
+
+
+def handle_user_prompt_submit(
+    *,
+    db_path: str,
+    payload_text: str | None = None,
+    cwd: str | None = None,
+    scope: str | None = None,
+    agent_id: str = "claude-code",
+) -> dict[str, Any]:
+    """Save the user's latest prompt/constraints incrementally when ``UserPromptSubmit`` fires."""
+    return _handle_harvest_only_event(
+        "UserPromptSubmit", db_path=db_path, payload_text=payload_text, cwd=cwd, scope=scope, agent_id=agent_id
+    )
+
+
+def handle_pre_compact(
+    *,
+    db_path: str,
+    payload_text: str | None = None,
+    cwd: str | None = None,
+    scope: str | None = None,
+    agent_id: str = "claude-code",
+) -> dict[str, Any]:
+    """Snapshot transcript and git state right before context compaction (``PreCompact``)."""
+    return _handle_harvest_only_event(
+        "PreCompact", db_path=db_path, payload_text=payload_text, cwd=cwd, scope=scope, agent_id=agent_id
+    )
+
+
+def handle_stop_failure(
+    *,
+    db_path: str,
+    payload_text: str | None = None,
+    cwd: str | None = None,
+    scope: str | None = None,
+    agent_id: str = "claude-code",
+) -> dict[str, Any]:
+    """Snapshot transcript, git diff, and failure reason immediately on ``StopFailure`` (e.g. rate limit)."""
+    return _handle_harvest_only_event(
+        "StopFailure", db_path=db_path, payload_text=payload_text, cwd=cwd, scope=scope, agent_id=agent_id
+    )
 
 
 def handle_post_commit(

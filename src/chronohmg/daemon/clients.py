@@ -349,7 +349,13 @@ def _merge_claude_hooks(
     updated_hooks = dict(hooks)
     changed = False
 
-    for event_name, hook_cli_name in (("SessionStart", "session-start"), ("Stop", "stop")):
+    for event_name, hook_cli_name in (
+        ("SessionStart", "session-start"),
+        ("UserPromptSubmit", "user-prompt-submit"),
+        ("PreCompact", "pre-compact"),
+        ("Stop", "stop"),
+        ("StopFailure", "stop-failure"),
+    ):
         cmd_argv = resolve_hook_command(
             hook_cli_name,
             daemon_url=daemon_url,
@@ -827,7 +833,13 @@ def _remove_claude_hooks(path: Path, *, dry_run: bool) -> dict[str, Any]:
         return {"status": "not_connected", "path": str(path), "backup": None}
     updated_hooks = dict(hooks)
     changed = False
-    for event_name, hook_cli_name in (("SessionStart", "session-start"), ("Stop", "stop")):
+    for event_name, hook_cli_name in (
+        ("SessionStart", "session-start"),
+        ("UserPromptSubmit", "user-prompt-submit"),
+        ("PreCompact", "pre-compact"),
+        ("Stop", "stop"),
+        ("StopFailure", "stop-failure"),
+    ):
         raw_list = updated_hooks.get(event_name)
         if not isinstance(raw_list, list):
             continue

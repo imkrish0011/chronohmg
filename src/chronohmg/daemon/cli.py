@@ -25,7 +25,14 @@ from .clients import build_all_ide_configs, connect_clients, disconnect_clients,
 from .config import DaemonConfig
 from .dashboard import run_dashboard
 from .doctor import format_doctor_report, run_doctor
-from .hooks import handle_post_commit, handle_session_start, handle_stop
+from .hooks import (
+    handle_post_commit,
+    handle_pre_compact,
+    handle_session_start,
+    handle_stop,
+    handle_stop_failure,
+    handle_user_prompt_submit,
+)
 from .http_server import create_http_server
 from .mcp_server import MCPServer, daemon_is_alive
 from .scope import detect_repo_scope, sanitize_scope
@@ -350,6 +357,22 @@ def _handle_hook(args: argparse.Namespace, cfg: DaemonConfig) -> int:
             _safe_print(json.dumps(res, ensure_ascii=False))
             return 0
 
+        if args.hook_cmd in ("user-prompt-submit", "pre-compact", "stop-failure"):
+            payload_text = ""
+            if sys.stdin is not None and not sys.stdin.isatty():
+                try:
+                    payload_text = sys.stdin.read()
+                except (OSError, UnicodeDecodeError):
+                    payload_text = ""
+            fn = {
+                "user-prompt-submit": handle_user_prompt_submit,
+                "pre-compact": handle_pre_compact,
+                "stop-failure": handle_stop_failure,
+            }[args.hook_cmd]
+            res = fn(db_path=db, payload_text=payload_text, cwd=args.cwd, scope=args.scope, agent_id=agent_id)
+            _safe_print(json.dumps(res, ensure_ascii=False))
+            return 0
+
         if args.hook_cmd == "post-commit":
             res = handle_post_commit(
                 daemon_url=url,
@@ -469,7 +492,7 @@ def main(argv: list[str] | None = None) -> int:
     p_hfr.add_argument("--json", action="store_true")
 
     p_hk = sub.add_parser("hook", help="Deterministic IDE/git hook handler (always exits 0)")
-    p_hk.add_argument("hook_cmd", choices=["session-start", "stop", "post-commit"])
+    p_hk.add_argument("hook_cmd", choices=["session-start", "user-prompt-submit", "pre-compact", "stop", "stop-failure", "post-commit"])
     p_hk.add_argument("--cwd", default=None)
     p_hk.add_argument("--scope", default=None)
     p_hk.add_argument("--agent-id", default=None)

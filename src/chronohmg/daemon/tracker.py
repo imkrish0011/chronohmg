@@ -560,6 +560,44 @@ class AgentActivityTracker:
         safe_next = self._safe_agent_id(next_agent)
         clock = float(mem.store.get_clock())
         checkpoint = self.get_checkpoint(norm_scope)
+        session_cp: dict[str, Any] | None = None
+        if self._store is not None and hasattr(self._store, "get_session_checkpoint"):
+            try:
+                session_cp = self._store.get_session_checkpoint(norm_scope)
+            except Exception:
+                session_cp = None
+        elif hasattr(mem.store, "get_session_checkpoint"):
+            try:
+                session_cp = mem.store.get_session_checkpoint(norm_scope)
+            except Exception:
+                session_cp = None
+
+        if session_cp is not None and checkpoint is None:
+            from .harvester import build_session_brief
+
+            brief = build_session_brief(mem, scope=norm_scope, next_agent=safe_next, budget=budget_cap)
+            return {
+                "scope": norm_scope,
+                "next_agent": safe_next,
+                "budget": budget_cap,
+                "tokens_used": brief["tokens_used"],
+                "logical_clock": round(clock, 4),
+                "checkpoint": {
+                    "scope": norm_scope,
+                    "agent_id": session_cp.get("agent_id", "session"),
+                    "task": session_cp.get("goal", ""),
+                    "summary": "; ".join(session_cp.get("decisions") or []) or session_cp.get("goal", ""),
+                    "next_steps": list(session_cp.get("next_steps") or []),
+                    "files_touched": list(session_cp.get("files_edited") or []),
+                    "blockers": list(session_cp.get("failing_tests") or []) + list(session_cp.get("errors") or []),
+                    "updated_iso": session_cp.get("updated_iso", ""),
+                    "logical_clock": round(clock, 4),
+                },
+                "session_checkpoint": session_cp,
+                "rules": [],
+                "rules_count": 0,
+                "prompt": brief["prompt"],
+            }
 
         # Gather all active, valid, high-confidence nodes compatible with this scope.
         raw_nodes: list[MemoryNode] = mem.snapshot_at(clock, scope=norm_scope)

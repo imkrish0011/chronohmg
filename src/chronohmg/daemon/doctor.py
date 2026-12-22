@@ -201,16 +201,21 @@ def _inspect_claude_hooks(path: Path) -> dict[str, Any]:
             f"hooks not configured ({path})",
             "Run: chronohmgd connect --targets claude_code",
         )
-    has_start = "chronohmg.daemon.cli" in json.dumps(hooks.get("SessionStart", []))
-    has_stop = "chronohmg.daemon.cli" in json.dumps(hooks.get("Stop", []))
-    if has_start and has_stop:
-        return _check_entry("client:claude_code_hooks", "Claude Code hooks", "ok", f"SessionStart + Stop installed ({path})")
+    required_events = ("SessionStart", "UserPromptSubmit", "PreCompact", "Stop", "StopFailure")
+    missing = [ev for ev in required_events if "chronohmg.daemon.cli" not in json.dumps(hooks.get(ev, []))]
+    if not missing:
+        return _check_entry(
+            "client:claude_code_hooks",
+            "Claude Code hooks",
+            "ok",
+            f"All 5 hooks installed ({path})",
+        )
     return _check_entry(
         "client:claude_code_hooks",
         "Claude Code hooks",
         "warn",
-        f"incomplete hooks (SessionStart={has_start}, Stop={has_stop})",
-        "Run: chronohmgd connect --targets claude_code",
+        f"missing hooks: {', '.join(missing)}",
+        "Run: chronohmg setup (or chronohmgd connect --targets claude_code)",
     )
 
 

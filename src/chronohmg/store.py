@@ -143,6 +143,35 @@ CREATE TABLE IF NOT EXISTS handoff_history (
     logical_clock      REAL NOT NULL DEFAULT 0.0
 );
 CREATE INDEX IF NOT EXISTS idx_ho_scope ON handoff_history(scope, id);
+
+CREATE TABLE IF NOT EXISTS session_checkpoints (
+    scope                TEXT PRIMARY KEY,
+    agent_id             TEXT NOT NULL,
+    session_id           TEXT NOT NULL DEFAULT '',
+    event_name           TEXT NOT NULL DEFAULT '',
+    reason               TEXT NOT NULL DEFAULT '',
+    goal                 TEXT NOT NULL DEFAULT '',
+    latest_requests_json TEXT NOT NULL DEFAULT '[]',
+    constraints_json     TEXT NOT NULL DEFAULT '[]',
+    decisions_json       TEXT NOT NULL DEFAULT '[]',
+    files_edited_json    TEXT NOT NULL DEFAULT '[]',
+    commands_json        TEXT NOT NULL DEFAULT '[]',
+    errors_json          TEXT NOT NULL DEFAULT '[]',
+    failing_tests_json   TEXT NOT NULL DEFAULT '[]',
+    next_steps_json      TEXT NOT NULL DEFAULT '[]',
+    source_path          TEXT NOT NULL DEFAULT '',
+    content_hash         TEXT NOT NULL DEFAULT '',
+    updated_ts           REAL NOT NULL DEFAULT 0.0,
+    updated_iso          TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS session_cursors (
+    source_key   TEXT PRIMARY KEY,
+    byte_offset  INTEGER NOT NULL DEFAULT 0,
+    mtime_ns     INTEGER NOT NULL DEFAULT 0,
+    content_hash TEXT NOT NULL DEFAULT '',
+    updated_ts   REAL NOT NULL DEFAULT 0.0
+);
 """
 
 
@@ -1042,3 +1071,140 @@ class HMGStore:
                 "logical_clock": self.get_clock(),
                 "embed_model_id": self.get_meta("embed_model_id"),
             }
+
+    def upsert_session_checkpoint(self, cp: dict[str, Any]) -> None:
+        """Persist a session handoff checkpoint separately from long-term memory nodes."""
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT INTO session_checkpoints(
+                    scope, agent_id, session_id, event_name, reason, goal,
+                    latest_requests_json, constraints_json, decisions_json,
+                    files_edited_json, commands_json, errors_json, failing_tests_json,
+                    next_steps_json, source_path, content_hash, updated_ts, updated_iso
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(scope) DO UPDATE SET
+                    agent_id = excluded.agent_id,
+                    session_id = excluded.session_id,
+                    event_name = excluded.event_name,
+                    reason = excluded.reason,
+                    goal = excluded.goal,
+                    latest_requests_json = excluded.latest_requests_json,
+                    constraints_json = excluded.constraints_json,
+                    decisions_json = excluded.decisions_json,
+                    files_edited_json = excluded.files_edited_json,
+                    commands_json = excluded.commands_json,
+                    errors_json = excluded.errors_json,
+                    failing_tests_json = excluded.failing_tests_json,
+                    next_steps_json = excluded.next_steps_json,
+                    source_path = excluded.source_path,
+                    content_hash = excluded.content_hash,
+                    updated_ts = excluded.updated_ts,
+                    updated_iso = excluded.updated_iso
+                """,
+                (
+                    str(cp["scope"]),
+                    str(cp.get("agent_id", "session")),
+                    str(cp.get("session_id", "")),
+                    str(cp.get("event_name", "")),
+                    str(cp.get("reason", "")),
+                    str(cp.get("goal", "")),
+                    json.dumps(list(cp.get("latest_requests") or []), ensure_ascii=False),
+                    json.dumps(list(cp.get("constraints") or []), ensure_ascii=False),
+                    json.dumps(list(cp.get("decisions") or []), ensure_ascii=False),
+                    json.dumps(list(cp.get("files_edited") or []), ensure_ascii=False),
+                    json.dumps(list(cp.get("commands") or []), ensure_ascii=False),
+                    json.dumps(list(cp.get("errors") or []), ensure_ascii=False),
+                    json.dumps(list(cp.get("failing_tests") or []), ensure_ascii=False),
+                    json.dumps(list(cp.get("next_steps") or []), ensure_ascii=False),
+                    str(cp.get("source_path", "")),
+                    str(cp.get("content_hash", "")),
+                    float(cp.get("updated_ts", 0.0)),
+                    str(cp.get("updated_iso", _utc_now_iso())),
+                ),
+            )
+            self._maybe_commit()
+
+    def get_session_checkpoint(self, scope: str) -> dict[str, Any] | None:
+        """Fetch the latest harvested session checkpoint for ``scope``, or ``None``."""
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM session_checkpoints WHERE scope = ?",
+                (scope,),
+            ).fetchone()
+        if row is None:
+            return None
+        return {
+            "scope": row["scope"],
+            "agent_id": row["agent_id"],
+            "session_id": row["session_id"],
+            "event_name": row["event_name"],
+            "reason": row["reason"],
+            "goal": row["goal"],
+            "latest_requests": json.loads(row["latest_requests_json"]),
+            "constraints": json.loads(row["constraints_json"]),
+            "decisions": json.loads(row["decisions_json"]),
+            "files_edited": json.loads(row["files_edited_json"]),
+            "commands": json.loads(row["commands_json"]),
+            "errors": json.loads(row["errors_json"]),
+            "failing_tests": json.loads(row["failing_tests_json"]),
+            "next_steps": json.loads(row["next_steps_json"]),
+            "source_path": row["source_path"],
+            "content_hash": row["content_hash"],
+            "updated_ts": float(row["updated_ts"]),
+            "updated_iso": row["updated_iso"],
+        }
+
+    def list_session_checkpoints(self) -> list[dict[str, Any]]:
+        """List all harvested session checkpoints ordered newest first."""
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT scope FROM session_checkpoints ORDER BY updated_ts DESC"
+            ).fetchall()
+        out: list[dict[str, Any]] = []
+        for r in rows:
+            cp = self.get_session_checkpoint(str(r["scope"]))
+            if cp is not None:
+                out.append(cp)
+        return out
+
+    def get_session_cursor(self, source_key: str) -> dict[str, Any] | None:
+        """Return the incremental transcript cursor record for ``source_key``."""
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT byte_offset, mtime_ns, content_hash, updated_ts FROM session_cursors WHERE source_key = ?",
+                (source_key,),
+            ).fetchone()
+        if row is None:
+            return None
+        return {
+            "source_key": source_key,
+            "byte_offset": int(row["byte_offset"]),
+            "mtime_ns": int(row["mtime_ns"]),
+            "content_hash": str(row["content_hash"]),
+            "updated_ts": float(row["updated_ts"]),
+        }
+
+    def upsert_session_cursor(
+        self,
+        *,
+        source_key: str,
+        byte_offset: int,
+        mtime_ns: int,
+        content_hash: str,
+    ) -> None:
+        """Store an incremental transcript cursor to make repeated hooks idempotent and fast."""
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT INTO session_cursors(source_key, byte_offset, mtime_ns, content_hash, updated_ts)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(source_key) DO UPDATE SET
+                    byte_offset = excluded.byte_offset,
+                    mtime_ns = excluded.mtime_ns,
+                    content_hash = excluded.content_hash,
+                    updated_ts = excluded.updated_ts
+                """,
+                (source_key, int(byte_offset), int(mtime_ns), str(content_hash), float(self.get_clock())),
+            )
+            self._maybe_commit()
