@@ -267,10 +267,13 @@ def main(argv: list[str] | None = None) -> int:
         prog="chronohmg",
         description="ChronoHMG Memory Operating System — Unified Memory & Daemon CLI",
         epilog=(
+            "Guided workflows:\n"
+            "  setup   One-command setup (token, DB, MCP configs, hooks, sync, doctor)\n"
+            "  switch  Harvest newest repo transcript, print resume brief, prep target agent\n\n"
             "Daemon & connected-brain commands (forwarded to chronohmgd):\n"
             "  serve | up, ping, connect, disconnect, agents, doctor, ui, top,\n"
             "  sync, handoff, service, init-config, mcp, hook\n"
-            "Example: chronohmg up  |  chronohmg connect --dry-run  |  chronohmg doctor"
+            "Example: chronohmg setup  |  chronohmg up  |  chronohmg switch codex"
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
@@ -359,10 +362,74 @@ def main(argv: list[str] | None = None) -> int:
     p_im.add_argument("file")
     _add_conn_args(p_im, with_scope=False)
 
+    # Phase 4 guided workflows
+    p_su = sub.add_parser("setup", help="One-command guided setup (token, DB, MCP configs, hooks, sync, doctor)")
+    p_su.add_argument("--db", dest="sub_db", default=None, help="Path to SQLite brain database")
+    p_su.add_argument("--repo-dir", default=None, help="Optional repo root to sync AGENTS.md and Cursor rules")
+    p_su.add_argument("--targets", nargs="*", default=None, help="Optional subset of agents")
+    p_su.add_argument("--url", default="http://127.0.0.1:7437", help="Local daemon HTTP URL")
+    p_su.add_argument("--dry-run", action="store_true", help="Preview changes without modifying any file")
+    p_su.add_argument("--no-hooks", action="store_true", help="Skip installing Claude Code hooks")
+    p_su.add_argument("--no-probe", action="store_true", help="Skip isolated MCP stdio smoketest")
+    p_su.add_argument("--plain", action="store_true", help="Disable ANSI colors")
+    p_su.add_argument("--json", action="store_true", help="Emit structured JSON report")
+
+    p_sw = sub.add_parser("switch", help="Harvest newest repo session, preview resume brief, and prepare target agent")
+    p_sw.add_argument("agent", help="Target agent (claude-code, codex, opencode, cursor, antigravity, claude-desktop)")
+    p_sw.add_argument("--db", dest="sub_db", default=None, help="Path to SQLite brain database")
+    p_sw.add_argument("--repo-dir", default=None, help="Repository path (defaults to current working directory)")
+    p_sw.add_argument("--scope", default=None, help="Optional explicit scope override")
+    p_sw.add_argument("--budget", type=int, default=480, help="Hard token budget for the resume brief")
+    p_sw.add_argument("--url", default="http://127.0.0.1:7437", help="Local daemon HTTP URL")
+    p_sw.add_argument("--no-connect", action="store_true", help="Skip updating the target agent MCP config")
+    p_sw.add_argument("--plain", action="store_true", help="Disable ANSI colors")
+    p_sw.add_argument("--json", action="store_true", help="Emit structured JSON report")
+
     args = parser.parse_args(raw_argv)
     args._db_explicit = db_explicit
 
     try:
+        if args.cmd == "setup":
+            from .daemon.workflows import format_setup_report, run_setup
+
+            db_target = args.sub_db if args.sub_db is not None else (None if (not db_explicit and args.db == ":memory:") else args.db)
+            targets: list[str] | None = None
+            if args.targets:
+                targets = [part.strip() for item in args.targets for part in item.split(",") if part.strip()]
+            rep = run_setup(
+                daemon_url=args.url,
+                db_path=db_target,
+                repo_dir=args.repo_dir,
+                targets=targets,
+                dry_run=args.dry_run,
+                install_hooks=not args.no_hooks,
+                probe_mcp=not args.no_probe,
+            )
+            if args.json:
+                _print_json(rep)
+            else:
+                print(format_setup_report(rep, plain=args.plain))
+            return 0 if rep.get("ok") else 1
+
+        if args.cmd == "switch":
+            from .daemon.workflows import format_switch_report, run_switch
+
+            db_target = args.sub_db if args.sub_db is not None else (None if (not db_explicit and args.db == ":memory:") else args.db)
+            rep = run_switch(
+                args.agent,
+                daemon_url=args.url,
+                db_path=db_target,
+                repo_dir=args.repo_dir,
+                scope=args.scope,
+                budget=args.budget,
+                connect_target=not args.no_connect,
+            )
+            if args.json:
+                _print_json(rep)
+            else:
+                print(format_switch_report(rep, plain=args.plain))
+            return 0 if rep.get("ok") else 1
+
         if args.cmd in {"add", "search", "recall", "list", "forget", "history", "explain", "export", "import"}:
             return _handle_sdk_command(args)
 

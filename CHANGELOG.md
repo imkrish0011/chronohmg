@@ -4,6 +4,18 @@ All notable changes to **`chronohmg`** are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.0] - 2026-12-22
+
+### Added
+- **Phase 1 — Daemon security lockdown**: Auto-generated 256-bit bearer token persisted in `<db_parent>/daemon.token` (owner-only NTFS ACL on Windows / `0600` on POSIX), minimal `/health` response (no `db_path`), loopback `Host` allowlist (DNS rebinding guard), foreign/`null` `Origin` and `Sec-Fetch-Site: cross-site` rejection, `OPTIONS` rejected without CORS, `Content-Type: application/json` required on writes, `HttpOnly; SameSite=Strict` derived session cookie + `X-ChronoHMG-UI: 1` for `/ui` writes, HTTP `source_tier` capped to `inferred`/`untrusted`, and explicit untrusted-data boundary delimiters (`BEGIN_CHRONOHMG_DATA` / `END_CHRONOHMG_DATA`) in recall, handoff, and `AGENTS.md`.
+- **Phase 2 — Zero-token automatic handoff**: Deterministic transcript + `git status --short` / `git diff --stat` harvester (`chronohmg.daemon.harvester`) with inline secret redaction, incremental idempotent `session_cursors`, separate `session_checkpoints` table (never hidden by confidence gates), fixed-section budgeted resume brief with `[src:<agent> · <age>]`, all 5 verified Claude Code hooks (`SessionStart`, `UserPromptSubmit`, `PreCompact`, `Stop`, `StopFailure`), and read-only auto-discovery adapters for Claude Code, Codex, OpenCode, Cursor, and Antigravity.
+- **Phase 3 — General rule extraction & SQLite FTS5 hybrid recall**: Upgraded `RuleExtractor` for negative constraints, file+line findings, next-step sentences, Hinglish SOV rules, and repo package manager/tooling cues while excluding narrative past-tense `"never"`. Added optional SQLite FTS5 (`porter unicode61`) with graceful fallback fused into `MemoryOS.recall()`, honest Stop hook stored vs. dropped counts, and a 55-example labeled eval set (`tests/fixtures/extraction_eval.json`).
+- **Phase 4 — Guided UX & `/ui` task card**: Added `chronohmg setup`, `chronohmg switch <agent>`, `auth_token` diagnostics + `--plain` fallback in `doctor`, `MemoryOS.restore()` + `POST /v1/nodes/restore`, upgraded `/ui` around **"Where did I leave off?"** with inline Memory Edit / Delete / Undo, and rewritten `README.md` with honest agent support matrix and migration guide.
+
+### Breaking Changes (v0.6.0 -> v0.7.0)
+- `chronohmgd serve` now **always** requires authentication on all endpoints except minimal `GET /health` and `GET /` / `GET /ui`. Existing scripts calling `/v1/*` directly must send `Authorization: Bearer $(cat ~/.chronohmg/daemon.token)` and `Content-Type: application/json` on `POST` writes, using a loopback `Host` header.
+- HTTP callers to `/v1/ingest`, `/v1/handoff`, and `/v1/import` can no longer self-grant `explicit` or `confirmed` trust; writes are capped to `inferred`/`untrusted` and must be corroborated via feedback or entered locally.
+
 ## [0.6.0] - 2026-12-22
 
 ### Added

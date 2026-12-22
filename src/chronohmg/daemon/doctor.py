@@ -13,6 +13,7 @@ import urllib.error
 import urllib.request
 
 from ..store import GENESIS_HASH
+from .auth import mask_platform_note, resolve_token_path
 from .clients import (
     CODEX_BLOCK_END,
     CODEX_BLOCK_START,
@@ -360,6 +361,31 @@ def run_doctor(
                 "Start with: python -m chronohmg.daemon.cli serve (or: service install)",
             )
         )
+
+    # 3b. Local daemon auth token (owner-only permissions)
+    if resolved_db == ":memory:":
+        checks.append(_check_entry("auth_token", "Daemon auth token", "ok", "ephemeral in-memory token"))
+    else:
+        tok_path = resolve_token_path(resolved_db)
+        if tok_path.is_file():
+            checks.append(
+                _check_entry(
+                    "auth_token",
+                    "Daemon auth token",
+                    "ok",
+                    f"present ({tok_path}, {mask_platform_note()})",
+                )
+            )
+        else:
+            checks.append(
+                _check_entry(
+                    "auth_token",
+                    "Daemon auth token",
+                    "warn",
+                    f"not created yet ({tok_path})",
+                    "Run: chronohmg setup (or start the daemon with: chronohmg up)",
+                )
+            )
 
     # 4. SQLite WAL DB
     embed_model: str = "hash"

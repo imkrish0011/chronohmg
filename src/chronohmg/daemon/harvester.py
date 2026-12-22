@@ -71,7 +71,7 @@ _NEXT_STEP_RE = re.compile(
     r"(?i)\b(?:next\s+step(?:\s*[:\-]|s?\s+is)|next\s+thing\s+to\s+do|remaining\s+work\s*:|todo\s*:)\s*(.+)"
 )
 _FAIL_TEST_RE = re.compile(
-    r"(?:^\s*(?:FAILED|ERROR)\s+\S+::\S+.*|^\s*FAIL\s+\S+.*|AssertionError\b.*)",
+    r"(?:\b(?:FAILED|ERROR)\s+[A-Za-z0-9_./\\-]+::[A-Za-z0-9_.\[\]-]+|^\s*FAIL\s+\S+.*|AssertionError\b[^\n]*)",
     re.MULTILINE,
 )
 _ERROR_RE = re.compile(
@@ -174,9 +174,10 @@ def _extract_signals_from_text(
             _append_unique(latest_requests, scrubbed_req, limit=4)
 
     for ln in raw_lines:
-        # Check failing tests first
-        if _FAIL_TEST_RE.search(ln):
-            _append_unique(failing_tests, ln, limit=6)
+        # Check failing tests first (supports both standalone pytest lines and inline summaries)
+        m_fail = _FAIL_TEST_RE.search(ln)
+        if m_fail:
+            _append_unique(failing_tests, m_fail.group(0).strip(), limit=6)
         elif is_error and _ERROR_RE.search(ln):
             _append_unique(errors, ln, limit=6)
         elif not is_error and role != "user" and _ERROR_RE.search(ln) and "no error" not in ln.lower():

@@ -1405,6 +1405,31 @@ class MemoryOS:
             self.store.log_event(clock, "DELETE", agent_id, node.scope, f"{reason}: {mem_id}")
             return True
 
+    def restore(self, mem_id: str, *, agent_id: str = "user", reason: str = "user_undo") -> bool:
+        """Restore a soft-deleted (``stale``) memory node back to ``active`` state.
+
+        Args:
+            mem_id: Identifier of the soft-deleted memory node.
+            agent_id: Caller identifier recorded in the event log.
+            reason: Short audit reason logged with the restoration.
+
+        Returns:
+            ``True`` if the node existed in ``stale`` state and was restored, ``False`` otherwise.
+        """
+        with self._lock:
+            node = self.store.get_node(mem_id)
+            if node is None or node.state != LifecycleState.STALE:
+                return False
+            clock = self.store.tick_clock(1.0)
+            node.state = LifecycleState.ACTIVE
+            node.tau_end = None
+            node.tau_upd = clock
+            with self.store.transaction():
+                self.store.upsert_node(node)
+            self._cache_sync_node(node, clock)
+            self.store.log_event(clock, "RESTORE", agent_id, node.scope, f"{reason}: {mem_id}")
+            return True
+
     def list_nodes(
         self,
         *,

@@ -453,6 +453,7 @@ def main(argv: list[str] | None = None) -> int:
     p_d.add_argument("--repo-dir", default=None)
     p_d.add_argument("--token", default=None)
     p_d.add_argument("--probe-mcp", action="store_true", help="Run real isolated MCP stdio smoketest")
+    p_d.add_argument("--plain", action="store_true", help="Disable ANSI color output")
     p_d.add_argument("--json", action="store_true", help="Emit structured JSON diagnostics")
 
     p_sy = sub.add_parser("sync", help="Mirror active ChronoHMG rules and handoff checkpoint into repo files")
@@ -685,7 +686,7 @@ def main(argv: list[str] | None = None) -> int:
             if args.json:
                 _safe_print(json.dumps(report, indent=2, ensure_ascii=False))
             else:
-                _safe_print(format_doctor_report(report, use_color=sys.stdout.isatty()))
+                _safe_print(format_doctor_report(report, use_color=(not args.plain and sys.stdout.isatty())))
             return 0 if report.get("ok") else 1
 
         if args.cmd == "sync":

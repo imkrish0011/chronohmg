@@ -1071,6 +1071,21 @@ class _ChronoHandler(BaseHTTPRequestHandler):
                 self._send_json(HTTPStatus.OK, {"ok": True, "mem_id": mem_id.strip(), "deleted": True})
                 return
 
+            if path == "/v1/nodes/restore":
+                mem_id = body.get("mem_id")
+                if not isinstance(mem_id, str) or not mem_id.strip():
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": "'mem_id' string is required"})
+                    return
+                reason = str(body.get("reason", "user_undo"))
+                restored = mem.restore(mem_id.strip(), agent_id=agent_id, reason=reason)
+                if not restored:
+                    self._send_json(HTTPStatus.NOT_FOUND, {"error": f"stale memory not found: {mem_id}"})
+                    return
+                self.runtime.tracker.record(agent_id=agent_id, op="restore", scope=scope_for_err, summary=f"restored {mem_id}", ok=True)
+                mem.persist_stats()
+                self._send_json(HTTPStatus.OK, {"ok": True, "mem_id": mem_id.strip(), "restored": True})
+                return
+
             if path == "/v1/nodes/delete-all":
                 if not body.get("confirm"):
                     self._send_json(HTTPStatus.BAD_REQUEST, {"error": "confirm=true is required for delete-all"})

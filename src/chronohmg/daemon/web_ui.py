@@ -10,7 +10,7 @@ from __future__ import annotations
 import html
 
 
-def render_brain_ui(*, version: str = "0.6.0") -> str:
+def render_brain_ui(*, version: str = "0.7.0") -> str:
     """Return the complete self-contained HTML5 ChronoHMG Brain Control Center.
 
     Args:
@@ -1364,6 +1364,48 @@ _TEMPLATE = r"""<!DOCTYPE html>
     gap: 10px;
   }
 
+  .memory-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .memory-edit-area {
+    width: 100%;
+    min-height: 68px;
+    padding: 9px 11px;
+    border-radius: 9px;
+    border: 1px solid var(--accent-border);
+    background: var(--surface-input);
+    color: var(--ink);
+    font: inherit;
+    font-size: 13px;
+    line-height: 1.5;
+    resize: vertical;
+  }
+
+  .toast-undo-btn {
+    margin-left: auto;
+    padding: 4px 10px;
+    border-radius: 7px;
+    border: 1px solid currentColor;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .eyebrow-label {
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--accent);
+    margin: 0 0 6px;
+  }
+
   .memory-card {
     padding: 15px 17px;
     border-radius: 11px;
@@ -1836,20 +1878,36 @@ _TEMPLATE = r"""<!DOCTYPE html>
               <span aria-hidden="true" style="color:var(--ink-subtle);">→</span>
               <span class="chip">Next agent</span>
             </div>
-            <span class="mono" style="font-size:11.5px;color:var(--ink-subtle);" id="ho-timestamp"></span>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <span class="chip mono" id="ho-source-badge" style="display:none;"></span>
+              <span class="mono" style="font-size:11.5px;color:var(--ink-subtle);" id="ho-timestamp"></span>
+            </div>
           </div>
 
+          <p class="eyebrow-label">Where did I leave off?</p>
           <h2 class="hero-headline" id="ho-task">Your shared brain is ready.</h2>
-          <p class="hero-summary" id="ho-summary">Save a checkpoint when switching from one coding agent to another so the next tool picks up immediately with zero re-explaining.</p>
+          <p class="hero-summary" id="ho-summary">Automatic zero-token harvesting captures your goal, constraints, decisions, edited files, failing tests, and next step whenever you switch coding agents.</p>
 
           <div class="hero-meta-grid" id="ho-details" style="display:none;">
             <div id="ho-files-wrap">
-              <div class="meta-label">Files touched</div>
+              <div class="meta-label">Files edited</div>
               <div class="pill-list" id="ho-files"></div>
             </div>
             <div id="ho-next-wrap">
-              <div class="meta-label">Next steps</div>
+              <div class="meta-label">Next step</div>
               <ul class="checklist" id="ho-next"></ul>
+            </div>
+            <div id="ho-constraints-wrap" style="display:none;">
+              <div class="meta-label">Constraints (do not touch)</div>
+              <div class="pill-list" id="ho-constraints"></div>
+            </div>
+            <div id="ho-decisions-wrap" style="display:none;">
+              <div class="meta-label">Decisions</div>
+              <ul class="checklist" id="ho-decisions"></ul>
+            </div>
+            <div id="ho-failing-wrap" style="display:none;">
+              <div class="meta-label">Failing tests &amp; errors</div>
+              <div class="pill-list" id="ho-failing"></div>
             </div>
             <div id="ho-blockers-wrap">
               <div class="meta-label">Open blockers</div>
@@ -2123,7 +2181,9 @@ _TEMPLATE = r"""<!DOCTYPE html>
     timeline: [],
     stats: null,
     events: [],
-    vaultNodes: []
+    vaultNodes: [],
+    editingMemId: '',
+    lastUndo: null
   };
 
   try {
@@ -2239,12 +2299,31 @@ _TEMPLATE = r"""<!DOCTYPE html>
 
   function toast(msg, kind) {
     var bar = document.getElementById('toast');
+    clearEl(bar);
     bar.className = 'banner show ' + (kind || '');
-    bar.textContent = msg;
+    bar.appendChild(el('span', '', msg));
     window.clearTimeout(toast._t);
     toast._t = window.setTimeout(function () {
       bar.className = 'banner';
     }, 3400);
+  }
+
+  function toastWithUndo(msg, onUndo) {
+    var bar = document.getElementById('toast');
+    clearEl(bar);
+    bar.className = 'banner show ok';
+    bar.appendChild(el('span', '', msg));
+    var btn = el('button', 'toast-undo-btn', 'Undo');
+    btn.type = 'button';
+    btn.addEventListener('click', function () {
+      bar.className = 'banner';
+      if (typeof onUndo === 'function') onUndo();
+    });
+    bar.appendChild(btn);
+    window.clearTimeout(toast._t);
+    toast._t = window.setTimeout(function () {
+      bar.className = 'banner';
+    }, 8500);
   }
 
   function apiFetch(path, opts) {
@@ -2748,39 +2827,53 @@ _TEMPLATE = r"""<!DOCTYPE html>
     renderBrainGraph(list);
   }
 
-  /* Render Handoff Hero Card */
+  /* Render Handoff Hero Card ("Where did I leave off?") */
   function renderHandoff(ho) {
     var cp = ho && ho.checkpoint;
+    var scp = ho && ho.session_checkpoint;
     state.lastPrompt = (ho && ho.prompt) || '';
-    document.getElementById('ho-prompt-preview').textContent = state.lastPrompt || '(No handoff prompt available yet.)';
+    document.getElementById('ho-prompt-preview').textContent = state.lastPrompt || '(No handoff prompt available yet. Run "chronohmg switch <agent>" or save a checkpoint.)';
     document.getElementById('ho-tokens').textContent = ho && ho.tokens_used ? (ho.tokens_used + ' / ' + (ho.budget || 480) + ' tokens') : '';
 
+    var srcBadge = document.getElementById('ho-source-badge');
     var details = document.getElementById('ho-details');
-    if (!cp) {
+    if (!cp && !scp) {
       document.getElementById('ho-prev-agent').textContent = 'No checkpoint yet';
       document.getElementById('ho-timestamp').textContent = '';
+      srcBadge.style.display = 'none';
       document.getElementById('ho-task').textContent = 'Ready for ' + state.scope;
-      document.getElementById('ho-summary').textContent = 'Use "Save handoff note" below or ask any connected coding agent to save a checkpoint before switching tools.';
+      document.getElementById('ho-summary').textContent = 'No session captured yet. Switch via "chronohmg switch <agent>" to auto-harvest your latest coding transcript, or save a note below.';
       details.style.display = 'none';
       return;
     }
 
-    document.getElementById('ho-prev-agent').textContent = prettyAgent(cp.agent_id);
-    document.getElementById('ho-timestamp').textContent = 'Updated ' + fmtAgo(cp.updated_iso);
-    document.getElementById('ho-task').textContent = cp.task || 'Untitled task';
-    document.getElementById('ho-summary').textContent = cp.summary || '';
+    var activeAgent = (scp && scp.agent_id) || (cp && cp.agent_id) || 'session';
+    var updatedIso = (scp && scp.updated_iso) || (cp && cp.updated_iso) || '';
+    document.getElementById('ho-prev-agent').textContent = prettyAgent(activeAgent);
+    document.getElementById('ho-timestamp').textContent = updatedIso ? ('Updated ' + fmtAgo(updatedIso)) : '';
+    srcBadge.style.display = 'inline-flex';
+    srcBadge.textContent = scp ? ('auto · src:' + activeAgent) : ('manual · src:' + activeAgent);
+
+    var headline = (scp && scp.goal) || (cp && cp.task) || 'Untitled task';
+    var summary = (cp && cp.summary) || (scp && Array.isArray(scp.decisions) && scp.decisions.length ? scp.decisions[0] : 'Live session checkpoint captured without an LLM call.');
+    document.getElementById('ho-task').textContent = headline;
+    document.getElementById('ho-summary').textContent = summary;
 
     var filesWrap = document.getElementById('ho-files-wrap');
     var filesBox = document.getElementById('ho-files');
     clearEl(filesBox);
-    var files = Array.isArray(cp.files_touched) ? cp.files_touched : [];
+    var files = (scp && Array.isArray(scp.files_edited) && scp.files_edited.length)
+      ? scp.files_edited
+      : ((cp && Array.isArray(cp.files_touched)) ? cp.files_touched : []);
     filesWrap.style.display = files.length ? 'block' : 'none';
     files.forEach(function (f) { filesBox.appendChild(el('span', 'chip mono', f)); });
 
     var nextWrap = document.getElementById('ho-next-wrap');
     var nextBox = document.getElementById('ho-next');
     clearEl(nextBox);
-    var steps = Array.isArray(cp.next_steps) ? cp.next_steps : [];
+    var steps = (scp && Array.isArray(scp.next_steps) && scp.next_steps.length)
+      ? scp.next_steps
+      : ((cp && Array.isArray(cp.next_steps)) ? cp.next_steps : []);
     nextWrap.style.display = steps.length ? 'block' : 'none';
     steps.forEach(function (s) {
       var li = el('li');
@@ -2789,14 +2882,40 @@ _TEMPLATE = r"""<!DOCTYPE html>
       nextBox.appendChild(li);
     });
 
+    var consWrap = document.getElementById('ho-constraints-wrap');
+    var consBox = document.getElementById('ho-constraints');
+    clearEl(consBox);
+    var constraints = (scp && Array.isArray(scp.constraints)) ? scp.constraints : [];
+    consWrap.style.display = constraints.length ? 'block' : 'none';
+    constraints.forEach(function (c) { consBox.appendChild(el('span', 'chip accent', c)); });
+
+    var decWrap = document.getElementById('ho-decisions-wrap');
+    var decBox = document.getElementById('ho-decisions');
+    clearEl(decBox);
+    var decisions = (scp && Array.isArray(scp.decisions)) ? scp.decisions : [];
+    decWrap.style.display = decisions.length ? 'block' : 'none';
+    decisions.forEach(function (d) {
+      var li = el('li');
+      li.appendChild(el('span', 'check-bullet', '·'));
+      li.appendChild(el('span', '', d));
+      decBox.appendChild(li);
+    });
+
+    var failWrap = document.getElementById('ho-failing-wrap');
+    var failBox = document.getElementById('ho-failing');
+    clearEl(failBox);
+    var failing = (scp ? ((Array.isArray(scp.failing_tests) ? scp.failing_tests : []).concat(Array.isArray(scp.errors) ? scp.errors : [])) : []);
+    failWrap.style.display = failing.length ? 'block' : 'none';
+    failing.forEach(function (ft) { failBox.appendChild(el('span', 'chip bad', ft)); });
+
     var blkWrap = document.getElementById('ho-blockers-wrap');
     var blkBox = document.getElementById('ho-blockers');
     clearEl(blkBox);
-    var blks = Array.isArray(cp.blockers) ? cp.blockers : [];
+    var blks = (!scp && cp && Array.isArray(cp.blockers)) ? cp.blockers : [];
     blkWrap.style.display = blks.length ? 'block' : 'none';
     blks.forEach(function (b) { blkBox.appendChild(el('span', 'chip warn', b)); });
 
-    details.style.display = (files.length || steps.length || blks.length) ? 'grid' : 'none';
+    details.style.display = (files.length || steps.length || constraints.length || decisions.length || failing.length || blks.length) ? 'grid' : 'none';
   }
 
   /* Render Metrics */
@@ -2928,6 +3047,38 @@ _TEMPLATE = r"""<!DOCTYPE html>
       .catch(function () {});
   }
 
+  function performUndo() {
+    var u = state.lastUndo;
+    if (!u) return;
+    state.lastUndo = null;
+    if (u.kind === 'delete') {
+      apiFetch('/v1/nodes/restore', {
+        method: 'POST',
+        body: JSON.stringify({ mem_id: u.memId, agent_id: 'web-ui', reason: 'user_undo_delete' })
+      }).then(function () {
+        toast('Restored memory.', 'ok');
+        loadVault();
+        poll();
+      }).catch(function (e) { toast('Undo failed: ' + e.message, 'err'); });
+      return;
+    }
+    if (u.kind === 'edit') {
+      var delChain = u.newId
+        ? apiFetch('/v1/nodes/' + encodeURIComponent(u.newId) + '?agent_id=web-ui&reason=user_undo_edit', { method: 'DELETE' }).catch(function () {})
+        : Promise.resolve();
+      delChain.then(function () {
+        return apiFetch('/v1/nodes/restore', {
+          method: 'POST',
+          body: JSON.stringify({ mem_id: u.oldId, agent_id: 'web-ui', reason: 'user_undo_edit' })
+        });
+      }).then(function () {
+        toast('Reverted memory edit.', 'ok');
+        loadVault();
+        poll();
+      }).catch(function (e) { toast('Undo failed: ' + e.message, 'err'); });
+    }
+  }
+
   function renderVault() {
     var box = document.getElementById('vault-list');
     clearEl(box);
@@ -2935,17 +3086,72 @@ _TEMPLATE = r"""<!DOCTYPE html>
     var items = state.vaultNodes.filter(function (n) {
       if (!q) return true;
       return String(n.pi || '').toLowerCase().indexOf(q) !== -1 ||
-             String(n.category || '').toLowerCase().indexOf(q) !== -1;
+             String(n.category || '').toLowerCase().indexOf(q) !== -1 ||
+             String(n.slot_key || '').toLowerCase().indexOf(q) !== -1;
     });
     if (!items.length) {
       var emp = el('div', 'empty-state');
-      emp.appendChild(el('strong', '', 'No active rules in ' + state.scope));
-      emp.appendChild(el('span', '', 'Add a durable rule below (e.g. coding style or architecture choices) to share it across every agent.'));
+      emp.appendChild(el('strong', '', q ? ('No matches for "' + q + '"') : ('No active rules in ' + state.scope)));
+      emp.appendChild(el('span', '', q ? 'Try a different keyword or clear the search box.' : 'Add a durable rule below (e.g. coding style or architecture choices) to share it across every agent.'));
       box.appendChild(emp);
       return;
     }
     items.forEach(function (n) {
       var card = el('div', 'memory-card');
+      if (state.editingMemId === n.id) {
+        var ta = el('textarea', 'memory-edit-area');
+        ta.value = n.pi || '';
+        ta.setAttribute('aria-label', 'Edit memory text');
+        ta.addEventListener('keydown', function (ev) {
+          if (ev.key === 'Escape') {
+            state.editingMemId = '';
+            renderVault();
+          }
+        });
+        card.appendChild(ta);
+
+        var editBtns = el('div', 'memory-actions');
+        var saveBtn = el('button', 'btn btn-primary btn-sm', 'Save');
+        saveBtn.type = 'button';
+        saveBtn.addEventListener('click', function () {
+          var nextText = ta.value.trim();
+          if (!nextText) {
+            toast('Memory text cannot be empty.', 'err');
+            return;
+          }
+          apiFetch('/v1/replace', {
+            method: 'POST',
+            body: JSON.stringify({
+              slot_or_id: n.id,
+              new_text: nextText,
+              scope: n.scope || state.scope,
+              category: n.category || 'Project',
+              agent_id: 'web-ui'
+            })
+          }).then(function (act) {
+            state.editingMemId = '';
+            state.lastUndo = { kind: 'edit', oldId: n.id, newId: act.mem_id || '' };
+            toastWithUndo('Updated memory.', performUndo);
+            loadVault();
+            poll();
+          }).catch(function (err) {
+            toast(err.data && err.data.rules ? ('Blocked secret: ' + err.data.rules.join(', ')) : ('Update failed: ' + err.message), 'err');
+          });
+        });
+        var cancelBtn = el('button', 'btn btn-ghost btn-sm', 'Cancel');
+        cancelBtn.type = 'button';
+        cancelBtn.addEventListener('click', function () {
+          state.editingMemId = '';
+          renderVault();
+        });
+        editBtns.appendChild(saveBtn);
+        editBtns.appendChild(cancelBtn);
+        card.appendChild(editBtns);
+        box.appendChild(card);
+        window.setTimeout(function () { ta.focus(); }, 0);
+        return;
+      }
+
       card.appendChild(el('p', 'memory-text', n.pi || ''));
       var foot = el('div', 'memory-foot');
       var left = el('div', 'pill-list');
@@ -2953,6 +3159,7 @@ _TEMPLATE = r"""<!DOCTYPE html>
       if (n.agent_id) left.appendChild(el('span', 'chip', prettyAgent(n.agent_id)));
       foot.appendChild(left);
 
+      var right = el('div', 'memory-actions');
       var pct = Math.round((Number(n.confidence) || 0) * 100);
       var conf = el('span', 'conf-bar mono');
       var track = el('span', 'conf-track');
@@ -2960,8 +3167,32 @@ _TEMPLATE = r"""<!DOCTYPE html>
       fill.style.width = pct + '%';
       track.appendChild(fill);
       conf.appendChild(track);
-      conf.appendChild(el('span', '', pct + '% confidence'));
-      foot.appendChild(conf);
+      conf.appendChild(el('span', '', pct + '%'));
+      right.appendChild(conf);
+
+      var editBtn = el('button', 'btn btn-ghost btn-sm', 'Edit');
+      editBtn.type = 'button';
+      editBtn.addEventListener('click', function () {
+        state.editingMemId = n.id;
+        renderVault();
+      });
+      var delBtn = el('button', 'btn btn-ghost btn-sm', 'Delete');
+      delBtn.type = 'button';
+      delBtn.addEventListener('click', function () {
+        apiFetch('/v1/nodes/' + encodeURIComponent(n.id) + '?agent_id=web-ui&reason=user_deleted', {
+          method: 'DELETE'
+        }).then(function () {
+          state.lastUndo = { kind: 'delete', memId: n.id };
+          toastWithUndo('Deleted memory.', performUndo);
+          loadVault();
+          poll();
+        }).catch(function (err) {
+          toast('Delete failed: ' + err.message, 'err');
+        });
+      });
+      right.appendChild(editBtn);
+      right.appendChild(delBtn);
+      foot.appendChild(right);
       card.appendChild(foot);
       box.appendChild(card);
     });
@@ -2973,7 +3204,7 @@ _TEMPLATE = r"""<!DOCTYPE html>
     var d = state.stats.daemon || {};
     var fp = state.stats.footprint || {};
     box.textContent = [
-      'ChronoHMG v' + (d.version || '0.4.0'),
+      'ChronoHMG v' + (d.version || '0.7.0'),
       'Endpoint : http://' + (d.host || '127.0.0.1') + ':' + (d.port || 7437),
       'Database : ' + (d.db_path || ''),
       'Footprint: ' + fmtBytes(fp.total_bytes || 0) + ' total (' + fmtBytes(fp.db_bytes || 0) + ' DB, ' + fmtBytes(fp.wal_bytes || 0) + ' WAL, ' + fmtBytes(fp.cold_bytes || 0) + ' archive)',
