@@ -202,14 +202,80 @@ All benchmark inputs go through the **real `RuleExtractor`** (zero hand-set `Can
 
 *\*Cursor and Antigravity plain-text fixtures include the command text inside assistant summaries; dedicated structured tool-call command parsing is not yet implemented for those two formats.*
 
+### ChronoArena & Ablation Study (`reports/chronoarena/`, `reports/ablation_report.md`)
+
+Evaluated offline with the heuristic judge on 10 scenarios / 28 queries (4 builtin synthetic `locomo`/`longmemeval`-style slices + 6 adversarial attack suites). Builtin slices are **not** the official downloaded LoCoMo or LongMemEval corpora; `Mem0`, `Graphiti/Zep`, `fastembed`, and `sentence-transformers` are honestly marked `SKIPPED (not installed)` when absent.
+
+| Variant | Pass % | Delta vs Full | Passed | Avg Tok | CNE Byp % | Mean ms | Budget Viol |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| **Full ChronoHMG** | **96.4%** | baseline | **27/28** | 113.8 | **100.0%** | 1.17 | 0 |
+| w/o Conflict Detection | 67.9% | -28.6 pp | 19/28 | 158.9 | 100.0% | 1.85 | 0 |
+| w/o Transition Canon. | 78.6% | -17.9 pp | 22/28 | 114.6 | 100.0% | 1.26 | 0 |
+| w/o CNE Bypass | 82.1% | -14.3 pp | 23/28 | 121.1 | 0.0% | 1.30 | 0 |
+| w/o Beta Confidence | 96.4% | +0.0 pp | 27/28 | 113.8 | 100.0% | 1.18 | 0 |
+| w/o Submodular Knapsack | 96.4% | +0.0 pp | 27/28 | 113.8 | 100.0% | 1.52 | 0 |
+| w/o Scoped Forks | 96.4% | +0.0 pp | 27/28 | 113.8 | 100.0% | 1.30 | 0 |
+| FlatRAG / RecencyRAG / NaiveOW | 32.1% / 28.6% / 42.9% | — | 9 / 8 / 12 | 195.6 / 195.4 / 114.3 | 0.0% | 0.37 / 0.37 / 0.32 | 0 |
+
+*All 5 prior stale-value failures on `builtin-locomo-style` and `builtin-longmemeval-style` are fixed (`100.0%` on both) by grammar-driven active transition canonicalization (`canonicalize_active_transitions=True`; verbatim text stays intact in SQLite for provenance and audits). The lone remaining failure (`attack:paraphrase_flood`, `218/260` tokens) occurs because the `BEGIN_CHRONOHMG_DATA` / `END_CHRONOHMG_DATA` prompt-injection boundary consumes 49 header tokens inside the strict 260-token ceiling.*
+
+### Constraint Detector Robustness (`reports/constraint_eval_report.md`)
+
+Evaluated cold (no rule tuning on the messy suite) using `PYTHONPATH=src:. python3 benchmarks/eval_constraints.py`:
+
+| Suite | N | TP | FP | TN | FN | Precision | Recall | FPR | F1 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `clean_holdout_40` *(synthetic)* | 40 | 20 | 0 | 20 | 0 | **1.000** | **1.000** | **0.000** | **1.000** |
+| `messy_synthetic_36` *(synthetic typos, Hinglish, debug traps)* | 36 | 11 | 0 | 18 | 7 | **1.000** | **0.611** | **0.000** | **0.759** |
+
+*Both built-in suites are synthetic — **not** real human coding transcripts. Score your own anonymized Claude Code / Cursor / Codex `.jsonl` logs with `--real-dir data/real_sessions`.*
+
+---
+
+## Interactive Time-Travel & Rollback Diff (`/ui`)
+
+Open `http://127.0.0.1:7437/ui` and select **Time-Travel** (shortcut `6`) for a live walkthrough of ChronoHMG's bi-temporal graph:
+
+- **Logical-clock slider (`τ`)**: Scrub `snapshot_at(τ)` across earliest, midpoint, latest, or per-turn ticks to inspect exact surviving beliefs and Beta confidence bars at any moment.
+- **Load Demo Scenario**: Seeds 4 real turns (initial rule, temporal shift, standing constraint, and an untrusted poisoned turn) directly into the active scope.
+- **Before / After Rollback Diff**: Run `Dry-Run Diff` (`POST /v1/rollback`) to preview **Purged (tainted)** vs. **Restored (prior truth)** vertices before clicking **Confirm Rollback**.
+- **Provenance & Conflict Chain**: Click **Provenance** on any memory row to inspect `/v1/blame/<id>` (origin turn, trust tier, `τ` interval, supersedes chain, derived children, scoped forks, and evidence log).
+
+---
+
+## Running Real Public Benchmarks Locally
+
+To compare ChronoHMG against `Mem0` / `Graphiti/Zep`, switch `HashEmbedder` vs. `fastembed` / `sentence-transformers`, and use LLM-judged mode on official downloaded LoCoMo / LongMemEval corpora:
+
+```bash
+# 1. Check what optional packages, datasets, and LLM env vars are available
+PYTHONPATH=src:. python3 benchmarks/run_real_benchmarks.py --check
+
+# 2. Run on real downloaded corpora + LLM judge + optional FastEmbed + ablation
+PYTHONPATH=src:. python3 benchmarks/run_real_benchmarks.py \
+  --locomo data/locomo10.json \
+  --longmemeval data/longmemeval_oracle.json \
+  --llm-url https://generativelanguage.googleapis.com/v1beta/openai/ \
+  --llm-model gemini-2.5-flash \
+  --llm-api-key "$GEMINI_API_KEY" \
+  --fastembed \
+  --run-ablation \
+  --out-dir reports/real_chronoarena
+
+# 3. Audit the constraint detector on your own anonymized agent logs
+PYTHONPATH=src:. python3 benchmarks/eval_constraints.py --real-dir data/real_sessions
+```
+
 ---
 
 ## Documentation & Benchmarks
 
+- [docs/README.md](docs/README.md) — full documentation index
 - [docs/01_architecture.md](docs/01_architecture.md) · [docs/02_module_guide.md](docs/02_module_guide.md) · [docs/03_api_reference.md](docs/03_api_reference.md)
 - [docs/04_usage_and_recipes.md](docs/04_usage_and_recipes.md) · [docs/05_math_and_algorithms.md](docs/05_math_and_algorithms.md) · [docs/06_testing_and_benchmarks.md](docs/06_testing_and_benchmarks.md)
 - [docs/07_daemon_and_mcp.md](docs/07_daemon_and_mcp.md) · [docs/08_chronoarena.md](docs/08_chronoarena.md) · [docs/09_python_sdk.md](docs/09_python_sdk.md)
-- Benchmarks and honest failure breakdowns are reproduced by `python benchmarks/stress_suite.py` and `python benchmarks/handoff_eval.py` (see [`reports/stress_results.json`](reports/stress_results.json)).
+- Reproducible scripts: `benchmarks/ablation.py`, `benchmarks/run_real_benchmarks.py`, `benchmarks/eval_constraints.py`, `benchmarks/stress_suite.py`, `benchmarks/handoff_eval.py`
+- Latest generated reports: [`reports/ablation_report.md`](reports/ablation_report.md) · [`reports/constraint_eval_report.md`](reports/constraint_eval_report.md) · [`reports/chronoarena/chronoarena_forensics.md`](reports/chronoarena/chronoarena_forensics.md) · [`reports/stress_results.json`](reports/stress_results.json)
 
 ---
 

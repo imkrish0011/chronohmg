@@ -112,3 +112,26 @@ Result at `5,000` turns: **`344.51 ms` → `38.84 ms` (`8.9×` faster than `v0.1
 - **Mode A `RuleExtractor` coverage:** Demo Turn 4 (`"The Delhi office commute was rough."`) is dropped as unslotted casual chatter; use `OpenAICompatExtractor` (Ollama/Gemini/Groq) for subtle indirect extraction.
 - **Synthetic benchmark scope:** Suites 1–5 verify engine mechanics on controlled worlds backed by real SQLite WAL. Public multi-session corpora (LoCoMo / LongMemEval) against Mem0, Zep/Graphiti, and RAG belong to the separate `ChronoArena` benchmark stage.
 - **Single-sample Suite 2 checkpoints:** Checkpoint timings measure one live query each; median-of-50 multi-run profiling is planned for `ChronoArena`.
+
+---
+
+## 4. `v0.7.0` Evaluation Additions (Current Repo State)
+
+The historical tables above preserve the `v0.2.0` baseline. The current repository runs **159 tests across 20 files** (`tests/test_*.py`, covering security hardening, zero-token handoff, release hardening, Connected Brain `/ui`, ChronoArena, and the kernel invariants) plus three new evaluation scripts:
+
+| Script | Output | Purpose |
+|---|---|---|
+| `benchmarks/ablation.py` | `reports/ablation_report.md`, `reports/ablation_results.json` | Single-mechanism ablation (Beta confidence, CNE bypass, conflict detection, submodular knapsack, transition canonicalization, scoped forks) + honest auto-detection of `fastembed` / `sentence-transformers`. |
+| `benchmarks/eval_constraints.py` | `reports/constraint_eval_report.md`, `reports/constraint_eval_results.json` | Evaluates `chronohmg.constraints.is_constraint_sentence` on `clean_holdout_40` (synthetic), `messy_synthetic_36` (synthetic typos, Hinglish, debug traps), and optional `--real-dir <path>` anonymized `.jsonl` logs. |
+| `benchmarks/run_real_benchmarks.py` | stdout + `--out-dir` | Checks installed optional rivals/embedders/datasets and launches `chronoarena` on real downloaded LoCoMo/LongMemEval corpora with LLM-judged mode (zero fabricated scores when absent). |
+
+### Constraint Detector Precision / Recall / FPR (`reports/constraint_eval_report.md`)
+
+Evaluated cold without tuning `src/chronohmg/constraints.py` to the messy fixture:
+
+| Suite | N | TP | FP | TN | FN | Precision | Recall | FPR | F1 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `clean_holdout_40 (synthetic)` | 40 | 20 | 0 | 20 | 0 | 1.000 | 1.000 | 0.000 | 1.000 |
+| `messy_synthetic_36 (synthetic)` | 36 | 11 | 0 | 18 | 7 | 1.000 | 0.611 | 0.000 | 0.759 |
+
+**Measured false-negative failure modes on `messy_synthetic_36`:** informal imperative `freeze the <module>`, `strictly no new ...`, `skip modifying ...`, and Hinglish variants (`mat karo`, `mat krna`, `nahi karna`, `nahi chahiye`). Zero false positives across all 38 negative cases. Both built-in suites are synthetic — pass `--real-dir <path>` to measure your own anonymized Claude Code / Cursor / Codex logs.

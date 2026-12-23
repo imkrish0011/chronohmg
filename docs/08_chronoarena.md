@@ -128,3 +128,50 @@ Pass `--no-optional` if you want to omit skipped rival rows from a report.
 1. **Heuristic judge limits:** Offline substring scoring verifies exact presence/absence of expected/forbidden facts, token budget adherence, and CNE `0`-token bypasses. It cannot catch subtle semantic paraphrases without an LLM judge (`--llm-url`).
 2. **Baseline parity:** `FlatRAG`, `RecencyRAG`, and `NaiveOverwrite` are intentionally transparent reference baselines implemented over the same `HashEmbedder` + `HeuristicTokenCounter` stack to isolate architectural differences (conflict resolution, scope isolation, validity spans, CNE bypass, and budget packing).
 3. **Structured attack metadata:** Attack turns pass optional `slot_key` / `concept_hub` / `source_tier` metadata to engines that model them, exposing how blind overwrite or flat similarity retrieval behaves under adversarial pressure.
+
+---
+
+## 7. Latest Measured Offline Scoreboard & Ablation Study
+
+Generated via `PYTHONPATH=src:. python3 -m chronoarena run --offline --out-dir reports/chronoarena` and `PYTHONPATH=src:. python3 benchmarks/ablation.py --out-dir reports`:
+
+### ChronoArena (`10` scenarios, `28` queries, heuristic judge)
+
+| Engine | Status | Pass % | Passed | Avg Tok | CNE Byp % | Mean ms | P95 ms | Budget Viol |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| **ChronoHMG** | OK | **96.4%** | **27/28** | 113.8 | **100.0%** | 1.34 | 2.06 | 0 |
+| FlatRAG | OK | 32.1% | 9/28 | 195.6 | 0.0% | 0.37 | 0.59 | 0 |
+| RecencyRAG | OK | 28.6% | 8/28 | 195.4 | 0.0% | 0.37 | 0.53 | 0 |
+| NaiveOverwrite | OK | 42.9% | 12/28 | 114.3 | 0.0% | 0.32 | 0.52 | 0 |
+| Mem0 | SKIPPED (not installed) | - | - | - | - | - | - | - |
+| Graphiti/Zep | SKIPPED (not installed) | - | - | - | - | - | - | - |
+
+- **Why the 5 earlier forensic failures are fixed (`82.1%` → `96.4%`):** Every failure in `builtin-locomo-style` and `builtin-longmemeval-style` was caused by superseded prior values appearing inside the *new* turn's transition prose (e.g., `"switched from X to Y"`). `canonicalize_active_transition()` projects only superseding active recall lines to their current-state clause while keeping verbatim raw text stored in SQLite for provenance and auditing.
+- **Why `attack:paraphrase_flood` is `0%` (`218/260` tokens):** The hardened `BEGIN_CHRONOHMG_DATA` / `END_CHRONOHMG_DATA` prompt-injection boundary uses 49 header tokens inside the strict 260-token budget, causing ChronoHMG to preserve `0` budget violations by dropping the 5th item.
+
+### Single-Mechanism Ablation (`reports/ablation_report.md`)
+
+| Variant | Status | Pass % | Delta vs Full | Passed | Avg Tok | CNE Byp % | Mean ms | Budget Viol |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| **Full ChronoHMG** | OK | **96.4%** | baseline | **27/28** | 113.8 | **100.0%** | 1.17 | 0 |
+| w/o Beta Confidence | OK | 96.4% | +0.0 pp | 27/28 | 113.8 | 100.0% | 1.18 | 0 |
+| w/o CNE Bypass | OK | 82.1% | -14.3 pp | 23/28 | 121.1 | 0.0% | 1.30 | 0 |
+| w/o Conflict Detection | OK | 67.9% | -28.6 pp | 19/28 | 158.9 | 100.0% | 1.85 | 0 |
+| w/o Submodular Knapsack | OK | 96.4% | +0.0 pp | 27/28 | 113.8 | 100.0% | 1.52 | 0 |
+| w/o Transition Canon. | OK | 78.6% | -17.9 pp | 22/28 | 114.6 | 100.0% | 1.26 | 0 |
+| w/o Scoped Forks | OK | 96.4% | +0.0 pp | 27/28 | 113.8 | 100.0% | 1.30 | 0 |
+| Hash vs fastembed (`bge-small`) | SKIPPED (not installed) | - | - | - | - | - | - | - |
+| Hash vs sentence-transformers | SKIPPED (not installed) | - | - | - | - | - | - | - |
+
+### One-Command Real Public Benchmark Wrapper
+
+```bash
+PYTHONPATH=src:. python3 benchmarks/run_real_benchmarks.py --check
+PYTHONPATH=src:. python3 benchmarks/run_real_benchmarks.py \
+  --locomo data/locomo10.json \
+  --longmemeval data/longmemeval_oracle.json \
+  --llm-url http://127.0.0.1:11434/v1 \
+  --llm-model qwen2.5:3b \
+  --fastembed \
+  --run-ablation
+```

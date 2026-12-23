@@ -59,6 +59,7 @@ class ChronoConfig:
     strict_scope: bool = False  # if True, disable global fallback for non-global queries
     enable_submodular: bool = True
     enable_prefetch: bool = True
+    canonicalize_active_transitions: bool = True
     pref_alpha: float = 0.30
     pref_k_hub: int = 2
     pref_m_spec: int = 4

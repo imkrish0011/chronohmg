@@ -170,8 +170,14 @@ Served directly from `chronohmgd serve` as a **single self-contained HTML5 page*
 - **Zero external requests:** system sans + monospace font stacks, inline SVG favicon, no CDN URLs.
 - **Strict XSS & CSP hardening:** `Content-Security-Policy` locked to `'self'` (`default-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'`), `X-Content-Type-Options: nosniff`, and dynamic rows built strictly via `document.createElement` + `.textContent` (never `innerHTML` with API data).
 - **Dark (`#0B0B0B`) ↔ Light (`#ECE8E1`)** toggle persisted in `localStorage`, `#FF5D1F` burnt-orange accent, responsive at desktop (`1440×900`) and mobile (`390×844`).
-- **Live sections** (2s polling with `Pause / Live`): Connected Agents strip, Memory & Efficiency KPIs (`Hot L=0 Nodes`, `Cold Archived`, `DB + WAL Footprint`, `CNE Bypass %`, `Avg Budget Fill %`, `Active Embedder`), Active Handoff Checkpoint card (`Copy Handoff Prompt` + `Save Handoff Checkpoint` form), Cross-Agent Activity Feed, and interactive tabs (`Quick Recall`, `Ingest Fact`, `Time-Travel τ`, `Dry-Run Rollback`, `Sync AGENTS.md`).
-- If `CHRONOHMGD_AUTH_TOKEN` is enabled, `/ui` renders an inline Bearer token bar stored in `sessionStorage` only.
+- **Live views (keys `1`–`6`, SSE `/v1/stream` with automatic 4.5 s polling fallback):**
+  1. **Overview (`1`)** — Connected agents network graph, `"Where did I leave off?"` handoff card, KPI strip, memory composition bar, recent activity, and quick checkpoint save.
+  2. **Memories (`2`)** — Searchable vault with inline Edit, Delete, Undo (`POST /v1/nodes/restore`), and durable rule ingestion.
+  3. **Activity (`3`)** — Filterable cross-agent audit feed.
+  4. **Connections (`4`)** — One-click Preview / Connect / Disconnect for all 6 coding agents.
+  5. **Workbench (`5`)** — Interactive Recall, `AGENTS.md` Sync, Rollback JSON, and System Info tools.
+  6. **Time-Travel (`6`)** — Logical-clock `τ` slider (`GET /v1/timetravel`) with event ticks, **Load Demo Scenario** button, two-column **Purged (tainted)** vs. **Restored (prior truth)** dry-run diff + **Confirm Rollback** (`POST /v1/rollback`), and clickable **Provenance & Conflict Chain** (`GET /v1/blame/<id>`).
+- **Locked-down local auth:** Paste `daemon.token` in the inline **Unlock local daemon** bar to exchange it for an `HttpOnly; SameSite=Strict` session cookie (writes also send `X-ChronoHMG-UI: 1`).
 
 ---
 

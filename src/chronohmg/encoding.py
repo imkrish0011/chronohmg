@@ -145,6 +145,36 @@ def cosine_unit(a: tuple[float, ...] | list[float], b: tuple[float, ...] | list[
     return val
 
 
+_FROM_TO_SHIFT_RE = re.compile(
+    r"(?i)\b(moved|relocated|move|switched|switch|changed|change|transitioned|migrated|migrate|upgraded|upgrade)\s+from\s+.+?\s+to\s+"
+)
+_REPLACED_WITH_RE = re.compile(r"(?i)\breplaced\s+.+?\s+with\s+")
+_OFF_AND_NOW_RE = re.compile(
+    r"(?i)\b(?:migrated|moved|switched|transitioned|shifted|dropped|retired|deprecated|stopped\s+using)\s+(?:off|away\s+from\s+)?(?:(?!\band\s+now\b).)+?\s+and\s+now\s+"
+)
+_NO_LONGER_NOW_RE = re.compile(
+    r"(?i)\bno\s+longer\s+(?:use|using|live\s+in|run|running)\s+[^.;,]+[;,]\s*"
+)
+
+
+def canonicalize_active_transition(text: str) -> str:
+    """Project a superseding transition sentence to its current-state clause for active context.
+
+    Only strips explicit syntactic prior-value clauses (e.g. ``moved from X to Y``,
+    ``replaced X with Y``, ``migrated off X and now ...``). Raw verbatim text
+    remains preserved in storage for provenance, audits, and diffing.
+    """
+    raw = text.strip()
+    if not raw:
+        return raw
+    out = _FROM_TO_SHIFT_RE.sub(r"\1 to ", raw)
+    out = _REPLACED_WITH_RE.sub("switched to ", out)
+    out = _OFF_AND_NOW_RE.sub("now ", out)
+    out = _NO_LONGER_NOW_RE.sub("", out)
+    out = re.sub(r"\s+", " ", out).strip()
+    return out if len(out) >= 3 else raw
+
+
 def format_memory_line(category: str, confidence: float, scope: str, pi: str, replaced_note: str | None = None) -> str:
     """Format one compact Markdown bullet line for prompt context injection."""
     base = f"- [{category} | C={confidence:.2f} | {scope}] {pi}"

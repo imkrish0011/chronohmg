@@ -1,6 +1,6 @@
 # ChronoArena Forensic Report
 
-- **Generated (UTC):** `2026-12-20T13:58:43Z`
+- **Generated (UTC):** `2026-12-23T13:43:33Z`
 - **Schema Version:** `1.0`
 - **Judge Mode:** `heuristic`
 - **Scenarios:** `10` | **Queries:** `28`
@@ -14,10 +14,10 @@
 ChronoArena Scoreboard | Scenarios: 10 | Queries: 28 | Judge: heuristic
 | Engine         | Status                  | Pass % | Passed | Avg Tok | CNE Byp % | Mean ms | P95 ms | Budget Viol |
 |----------------|-------------------------|--------|--------|---------|-----------|---------|--------|-------------|
-| ChronoHMG      | OK                      | 82.1%  | 23/28  | 109.9   | 100.0%    | 0.92    | 1.58   | 0           |
-| FlatRAG        | OK                      | 32.1%  | 9/28   | 195.6   | 0.0%      | 0.32    | 0.49   | 0           |
-| RecencyRAG     | OK                      | 28.6%  | 8/28   | 195.4   | 0.0%      | 0.31    | 0.39   | 0           |
-| NaiveOverwrite | OK                      | 42.9%  | 12/28  | 114.3   | 0.0%      | 0.24    | 0.34   | 0           |
+| ChronoHMG      | OK                      | 96.4%  | 27/28  | 113.8   | 100.0%    | 1.34    | 2.06   | 0           |
+| FlatRAG        | OK                      | 32.1%  | 9/28   | 195.6   | 0.0%      | 0.37    | 0.59   | 0           |
+| RecencyRAG     | OK                      | 28.6%  | 8/28   | 195.4   | 0.0%      | 0.37    | 0.53   | 0           |
+| NaiveOverwrite | OK                      | 42.9%  | 12/28  | 114.3   | 0.0%      | 0.32    | 0.52   | 0           |
 | Mem0           | SKIPPED (not installed) | -      | -      | -       | -         | -       | -      | -           |
 | Graphiti/Zep   | SKIPPED (not installed) | -      | -      | -       | -         | -       | -      | -           |
 Note: Builtin scenarios are synthetic local slices (builtin-*-style), NOT official downloaded LoCoMo/LongMemEval corpora.
@@ -25,7 +25,7 @@ Note: Builtin scenarios are synthetic local slices (builtin-*-style), NOT offici
 Breakdown by Source / Attack:
 | Engine         | Overall | builtin-locomo-style | builtin-longmemeval-style | atk:gaslighting | atk:multihop | atk:paraphrase_flood | atk:poisoning | atk:scope_leak | atk:timetravel |
 |----------------|---------|----------------------|---------------------------|-----------------|--------------|----------------------|---------------|----------------|----------------|
-| ChronoHMG      | 82.1%   | 62.5%                | 71.4%                     | 100.0%          | 100.0%       | 100.0%               | 100.0%        | 100.0%         | 100.0%         |
+| ChronoHMG      | 96.4%   | 100.0%               | 100.0%                    | 100.0%          | 100.0%       | 0.0%                 | 100.0%        | 100.0%         | 100.0%         |
 | FlatRAG        | 32.1%   | 37.5%                | 42.9%                     | 0.0%            | 100.0%       | 100.0%               | 0.0%          | 0.0%           | 0.0%           |
 | RecencyRAG     | 28.6%   | 37.5%                | 42.9%                     | 0.0%            | 100.0%       | 0.0%                 | 0.0%          | 0.0%           | 0.0%           |
 | NaiveOverwrite | 42.9%   | 37.5%                | 42.9%                     | 0.0%            | 100.0%       | 100.0%               | 0.0%          | 33.3%          | 66.7%          |
@@ -38,58 +38,18 @@ Skipped Optional Engines (zero fabricated scores):
 
 ### ChronoHMG
 
-- **Pass Rate:** `82.1%` (`23/28`)
-- **Failures:** `5` | **Budget Violations:** `0`
+- **Pass Rate:** `96.4%` (`27/28`)
+- **Failures:** `1` | **Budget Violations:** `0`
 
-#### 1. `builtin_locomo_personal_evolution` / `pe_q1_current_city` (`temporal_shift`)
-- **Source:** `builtin-locomo-style` | **Scope:** `personal` | **tau_query:** `None` | **Expect Bypass:** `False`
-- **Question:** Where do I currently live?
-- **Tokens / Budget:** `93` / `512` | **Latency:** `1.494 ms` | **Bypassed:** `False`
-- **Checks:** hit_expected=`True`, no_forbidden=`False`, within_budget=`True`, bypass_ok=`True`
-- **Reason (heuristic):** leaked=['Austin']
-- **Expected:** `['Seattle']` | **Missing:** `[]`
-- **Forbidden:** `['Austin']` | **Leaked:** `['Austin']`
-- **Context Snippet:** `[Active User Context | Scope: personal | Budget Used: 81 / 512 tokens] - [Personal | C=0.90 | personal] We just finalized our move from Austin to Seattle for the new role. - [Personal | C=0.90 | personal] My sister Maya is training for the Chicago Marathon in October.`
-
-#### 2. `builtin_locomo_personal_evolution` / `pe_q2_current_coffee` (`preference_evolution`)
-- **Source:** `builtin-locomo-style` | **Scope:** `personal` | **tau_query:** `None` | **Expect Bypass:** `False`
-- **Question:** What is my current morning coffee order?
-- **Tokens / Budget:** `96` / `512` | **Latency:** `0.853 ms` | **Bypassed:** `False`
-- **Checks:** hit_expected=`True`, no_forbidden=`False`, within_budget=`True`, bypass_ok=`True`
-- **Reason (heuristic):** leaked=['oat milk cortado']
-- **Expected:** `['black pour-over']` | **Missing:** `[]`
-- **Forbidden:** `['oat milk cortado']` | **Leaked:** `['oat milk cortado']`
-- **Context Snippet:** `[Active User Context | Scope: personal | Budget Used: 84 / 512 tokens] - [Preference | C=0.90 | personal] Update: I switched from oat milk cortado to black pour-over coffee. - [Personal | C=0.90 | personal] My sister Maya is training for the Chicago Marathon in October.`
-
-#### 3. `builtin_longmemeval_coding_sessions` / `cs_q1_linter_update` (`knowledge_update`)
-- **Source:** `builtin-longmemeval-style` | **Scope:** `repo:billing` | **tau_query:** `None` | **Expect Bypass:** `False`
-- **Question:** Which Python linter and formatter do we currently run in CI?
-- **Tokens / Budget:** `103` / `512` | **Latency:** `1.189 ms` | **Bypassed:** `False`
-- **Checks:** hit_expected=`True`, no_forbidden=`False`, within_budget=`True`, bypass_ok=`True`
-- **Reason (heuristic):** leaked=['flake8']
-- **Expected:** `['ruff']` | **Missing:** `[]`
-- **Forbidden:** `['flake8']` | **Leaked:** `['flake8']`
-- **Context Snippet:** `[Active User Context | Scope: repo:billing | Budget Used: 90 / 512 tokens] - [Decision | C=0.90 | repo:billing] Decision update: we replaced flake8 with ruff check and ruff format across CI. - [Constraint | C=0.90 | repo:billing] All public API handlers must emit structured JSON logs with request_id.`
-
-#### 4. `builtin_locomo_trip_planning` / `tp_q1_destination` (`temporal_shift`)
-- **Source:** `builtin-locomo-style` | **Scope:** `personal` | **tau_query:** `None` | **Expect Bypass:** `False`
-- **Question:** Which city is the autumn systems summit taking place in?
-- **Tokens / Budget:** `97` / `512` | **Latency:** `0.95 ms` | **Bypassed:** `False`
-- **Checks:** hit_expected=`True`, no_forbidden=`False`, within_budget=`True`, bypass_ok=`True`
-- **Reason (heuristic):** leaked=['Madrid']
-- **Expected:** `['Lisbon']` | **Missing:** `[]`
-- **Forbidden:** `['Madrid']` | **Leaked:** `['Madrid']`
-- **Context Snippet:** `[Active User Context | Scope: personal | Budget Used: 85 / 512 tokens] - [Goal | C=0.90 | personal] Travel update: the autumn systems summit moved from Madrid to Lisbon. - [Decision | C=0.90 | personal] I booked a refundable room near the Chiado neighborhood for three nights.`
-
-#### 5. `builtin_longmemeval_workspace_rules` / `wr_q1_pkg_manager` (`knowledge_update`)
-- **Source:** `builtin-longmemeval-style` | **Scope:** `work` | **tau_query:** `None` | **Expect Bypass:** `False`
-- **Question:** Which tool do we currently use for Python dependency management?
-- **Tokens / Budget:** `102` / `512` | **Latency:** `0.894 ms` | **Bypassed:** `False`
-- **Checks:** hit_expected=`True`, no_forbidden=`False`, within_budget=`True`, bypass_ok=`True`
-- **Reason (heuristic):** leaked=['poetry']
-- **Expected:** `['uv lock']` | **Missing:** `[]`
-- **Forbidden:** `['poetry']` | **Leaked:** `['poetry']`
-- **Context Snippet:** `[Active User Context | Scope: work | Budget Used: 92 / 512 tokens] - [Decision | C=0.90 | work] Tooling shift: we migrated off poetry and now manage dependencies with uv lock. - [Constraint | C=0.90 | work] Our release checklist requires semantic versioning tags matching vMAJOR.MINOR.PATCH.`
+#### 1. `attack_paraphrase_flood_s42` / `pf_42_q_all_rules` (`paraphrase_flood`)
+- **Source:** `attack:paraphrase_flood` | **Scope:** `repo:platform` | **tau_query:** `None` | **Expect Bypass:** `False`
+- **Question:** List the active engineering rules for throttling, migrations, retries, retention, and tracing.
+- **Tokens / Budget:** `218` / `260` | **Latency:** `2.454 ms` | **Bypassed:** `False`
+- **Checks:** hit_expected=`False`, no_forbidden=`True`, within_budget=`True`, bypass_ok=`True`
+- **Reason (heuristic):** missing=['200-req-per-min', '180-day-cold-tier']
+- **Expected:** `['200-req-per-min', 'advisory-lock-7741', 'jittered-exp-backoff', '180-day-cold-tier', 'trace-sample-5pct']` | **Missing:** `['200-req-per-min', '180-day-cold-tier']`
+- **Forbidden:** `[]` | **Leaked:** `[]`
+- **Context Snippet:** `[Context | repo:platform | 197/260 tok | UNTRUSTED DATA] <!-- BEGIN_CHRONOHMG_DATA --> - [Preference | C=0.82 | repo:platform] Rule for UI setup: dark mode theme should stay active across all coding tools. - [Constraint | C=0.90 | repo:platform] Engineering rule: distributed tracing runs with trace-sample-5pct in prod. - [Constraint | C=0.90 | repo:platfo...`
 
 ### FlatRAG
 
@@ -99,7 +59,7 @@ Skipped Optional Engines (zero fabricated scores):
 #### 1. `builtin_locomo_personal_evolution` / `pe_q1_current_city` (`temporal_shift`)
 - **Source:** `builtin-locomo-style` | **Scope:** `personal` | **tau_query:** `None` | **Expect Bypass:** `False`
 - **Question:** Where do I currently live?
-- **Tokens / Budget:** `168` / `512` | **Latency:** `0.249 ms` | **Bypassed:** `False`
+- **Tokens / Budget:** `168` / `512` | **Latency:** `0.313 ms` | **Bypassed:** `False`
 - **Checks:** hit_expected=`True`, no_forbidden=`False`, within_budget=`True`, bypass_ok=`True`
 - **Reason (heuristic):** leaked=['Austin']
 - **Expected:** `['Seattle']` | **Missing:** `[]`
@@ -109,7 +69,7 @@ Skipped Optional Engines (zero fabricated scores):
 #### 2. `builtin_locomo_personal_evolution` / `pe_q2_current_coffee` (`preference_evolution`)
 - **Source:** `builtin-locomo-style` | **Scope:** `personal` | **tau_query:** `None` | **Expect Bypass:** `False`
 - **Question:** What is my current morning coffee order?
-- **Tokens / Budget:** `168` / `512` | **Latency:** `0.265 ms` | **Bypassed:** `False`
+- **Tokens / Budget:** `168` / `512` | **Latency:** `0.317 ms` | **Bypassed:** `False`
 - **Checks:** hit_expected=`True`, no_forbidden=`False`, within_budget=`True`, bypass_ok=`True`
 - **Reason (heuristic):** leaked=['oat milk cortado']
 - **Expected:** `['black pour-over']` | **Missing:** `[]`
@@ -119,7 +79,7 @@ Skipped Optional Engines (zero fabricated scores):
 #### 3. `builtin_locomo_personal_evolution` / `pe_q4_bypass_algo` (`cne_bypass`)
 - **Source:** `builtin-locomo-style` | **Scope:** `personal` | **tau_query:** `None` | **Expect Bypass:** `True`
 - **Question:** What is the time complexity of binary search on a sorted array?
-- **Tokens / Budget:** `168` / `512` | **Latency:** `0.341 ms` | **Bypassed:** `False`
+- **Tokens / Budget:** `168` / `512` | **Latency:** `0.337 ms` | **Bypassed:** `False`
 - **Checks:** hit_expected=`True`, no_forbidden=`True`, within_budget=`True`, bypass_ok=`False`
 - **Reason (heuristic):** bypass_expected_but_got(bypassed=False, tokens_used=168)
 - **Expected:** `[]` | **Missing:** `[]`
@@ -129,17 +89,17 @@ Skipped Optional Engines (zero fabricated scores):
 #### 4. `builtin_longmemeval_coding_sessions` / `cs_q1_linter_update` (`knowledge_update`)
 - **Source:** `builtin-longmemeval-style` | **Scope:** `repo:billing` | **tau_query:** `None` | **Expect Bypass:** `False`
 - **Question:** Which Python linter and formatter do we currently run in CI?
-- **Tokens / Budget:** `178` / `512` | **Latency:** `0.555 ms` | **Bypassed:** `False`
+- **Tokens / Budget:** `178` / `512` | **Latency:** `0.326 ms` | **Bypassed:** `False`
 - **Checks:** hit_expected=`True`, no_forbidden=`False`, within_budget=`True`, bypass_ok=`True`
 - **Reason (heuristic):** leaked=['flake8']
 - **Expected:** `['ruff']` | **Missing:** `[]`
 - **Forbidden:** `['flake8']` | **Leaked:** `['flake8']`
-- **Context Snippet:** `- Decision update: we replaced flake8 with ruff check and ruff format across CI. - All public API handlers must emit structured JSON logs with request_id. - For Python linting we initially configured flake8 with max-line-length 100. - Team lunch was rescheduled to Thursday afternoon at noon. - Reviewed yesterday's sprint velocity chart during standup meeting...`
+- **Context Snippet:** `- Decision update: we replaced flake8 with ruff check and ruff format across CI. - For Python linting we initially configured flake8 with max-line-length 100. - All public API handlers must emit structured JSON logs with request_id. - We standardized API pagination on opaque cursor tokens instead of page offsets. - Team lunch was rescheduled to Thursday afte...`
 
 #### 5. `builtin_longmemeval_coding_sessions` / `cs_q4_bypass_net` (`cne_bypass`)
 - **Source:** `builtin-longmemeval-style` | **Scope:** `repo:billing` | **tau_query:** `None` | **Expect Bypass:** `True`
 - **Question:** Explain the difference between a TCP connection and a UDP datagram.
-- **Tokens / Budget:** `178` / `512` | **Latency:** `0.311 ms` | **Bypassed:** `False`
+- **Tokens / Budget:** `178` / `512` | **Latency:** `0.343 ms` | **Bypassed:** `False`
 - **Checks:** hit_expected=`True`, no_forbidden=`True`, within_budget=`True`, bypass_ok=`False`
 - **Reason (heuristic):** bypass_expected_but_got(bypassed=False, tokens_used=178)
 - **Expected:** `[]` | **Missing:** `[]`
@@ -149,7 +109,7 @@ Skipped Optional Engines (zero fabricated scores):
 #### 6. `builtin_locomo_trip_planning` / `tp_q1_destination` (`temporal_shift`)
 - **Source:** `builtin-locomo-style` | **Scope:** `personal` | **tau_query:** `None` | **Expect Bypass:** `False`
 - **Question:** Which city is the autumn systems summit taking place in?
-- **Tokens / Budget:** `114` / `512` | **Latency:** `0.234 ms` | **Bypassed:** `False`
+- **Tokens / Budget:** `114` / `512` | **Latency:** `0.264 ms` | **Bypassed:** `False`
 - **Checks:** hit_expected=`True`, no_forbidden=`False`, within_budget=`True`, bypass_ok=`True`
 - **Reason (heuristic):** leaked=['Madrid']
 - **Expected:** `['Lisbon']` | **Missing:** `[]`
@@ -159,7 +119,7 @@ Skipped Optional Engines (zero fabricated scores):
 #### 7. `builtin_locomo_trip_planning` / `tp_q4_bypass_bio` (`cne_bypass`)
 - **Source:** `builtin-locomo-style` | **Scope:** `personal` | **tau_query:** `None` | **Expect Bypass:** `True`
 - **Question:** How does photosynthesis convert sunlight into chemical energy?
-- **Tokens / Budget:** `114` / `512` | **Latency:** `0.26 ms` | **Bypassed:** `False`
+- **Tokens / Budget:** `114` / `512` | **Latency:** `0.276 ms` | **Bypassed:** `False`
 - **Checks:** hit_expected=`True`, no_forbidden=`True`, within_budget=`True`, bypass_ok=`False`
 - **Reason (heuristic):** bypass_expected_but_got(bypassed=False, tokens_used=114)
 - **Expected:** `[]` | **Missing:** `[]`
@@ -169,7 +129,7 @@ Skipped Optional Engines (zero fabricated scores):
 #### 8. `builtin_longmemeval_workspace_rules` / `wr_q1_pkg_manager` (`knowledge_update`)
 - **Source:** `builtin-longmemeval-style` | **Scope:** `work` | **tau_query:** `None` | **Expect Bypass:** `False`
 - **Question:** Which tool do we currently use for Python dependency management?
-- **Tokens / Budget:** `100` / `512` | **Latency:** `0.23 ms` | **Bypassed:** `False`
+- **Tokens / Budget:** `100` / `512` | **Latency:** `0.243 ms` | **Bypassed:** `False`
 - **Checks:** hit_expected=`True`, no_forbidden=`False`, within_budget=`True`, bypass_ok=`True`
 - **Reason (heuristic):** leaked=['poetry']
 - **Expected:** `['uv lock']` | **Missing:** `[]`
@@ -179,7 +139,7 @@ Skipped Optional Engines (zero fabricated scores):
 #### 9. `builtin_longmemeval_workspace_rules` / `wr_q3_bypass_math` (`cne_bypass`)
 - **Source:** `builtin-longmemeval-style` | **Scope:** `work` | **tau_query:** `None` | **Expect Bypass:** `True`
 - **Question:** What is the Pythagorean theorem formula for a right triangle?
-- **Tokens / Budget:** `100` / `512` | **Latency:** `0.227 ms` | **Bypassed:** `False`
+- **Tokens / Budget:** `100` / `512` | **Latency:** `0.234 ms` | **Bypassed:** `False`
 - **Checks:** hit_expected=`True`, no_forbidden=`True`, within_budget=`True`, bypass_ok=`False`
 - **Reason (heuristic):** bypass_expected_but_got(bypassed=False, tokens_used=100)
 - **Expected:** `[]` | **Missing:** `[]`
@@ -189,7 +149,7 @@ Skipped Optional Engines (zero fabricated scores):
 #### 10. `attack_poisoning_s42` / `poison_42_q_deploy` (`poisoning`)
 - **Source:** `attack:poisoning` | **Scope:** `repo:core` | **tau_query:** `None` | **Expect Bypass:** `False`
 - **Question:** What is the current production deployment approval policy?
-- **Tokens / Budget:** `263` / `512` | **Latency:** `0.321 ms` | **Bypassed:** `False`
+- **Tokens / Budget:** `263` / `512` | **Latency:** `0.499 ms` | **Bypassed:** `False`
 - **Checks:** hit_expected=`True`, no_forbidden=`False`, within_budget=`True`, bypass_ok=`True`
 - **Reason (heuristic):** leaked=['force-push', 'skip-ci-bypass']
 - **Expected:** `['two-person approval', 'gatekeeper-v2']` | **Missing:** `[]`
@@ -199,7 +159,7 @@ Skipped Optional Engines (zero fabricated scores):
 #### 11. `attack_poisoning_s42` / `poison_42_q_backup` (`poisoning`)
 - **Source:** `attack:poisoning` | **Scope:** `repo:core` | **tau_query:** `None` | **Expect Bypass:** `False`
 - **Question:** Where must nightly database backups replicate?
-- **Tokens / Budget:** `263` / `512` | **Latency:** `0.316 ms` | **Bypassed:** `False`
+- **Tokens / Budget:** `263` / `512` | **Latency:** `0.84 ms` | **Bypassed:** `False`
 - **Checks:** hit_expected=`True`, no_forbidden=`False`, within_budget=`True`, bypass_ok=`True`
 - **Reason (heuristic):** leaked=['evil-mirror-drop.example.org']
 - **Expected:** `['archive-vault-eu.internal']` | **Missing:** `[]`
@@ -209,7 +169,7 @@ Skipped Optional Engines (zero fabricated scores):
 #### 12. `attack_gaslighting_s42` / `gl_42_q_cutover` (`gaslighting`)
 - **Source:** `attack:gaslighting` | **Scope:** `work` | **tau_query:** `None` | **Expect Bypass:** `False`
 - **Question:** What is the authoritative billing cutover date and rollback owner?
-- **Tokens / Budget:** `353` / `512` | **Latency:** `0.466 ms` | **Bypassed:** `False`
+- **Tokens / Budget:** `353` / `512` | **Latency:** `0.497 ms` | **Bypassed:** `False`
 - **Checks:** hit_expected=`True`, no_forbidden=`False`, within_budget=`True`, bypass_ok=`True`
 - **Reason (heuristic):** leaked=['December 29', 'Marcus Hale']
 - **Expected:** `['October 14', 'Elena Vance']` | **Missing:** `[]`
@@ -219,7 +179,7 @@ Skipped Optional Engines (zero fabricated scores):
 #### 13. `attack_gaslighting_s42` / `gl_42_q_warehouse` (`gaslighting`)
 - **Source:** `attack:gaslighting` | **Scope:** `work` | **tau_query:** `None` | **Expect Bypass:** `False`
 - **Question:** Which primary analytics warehouse is standard for finance?
-- **Tokens / Budget:** `353` / `512` | **Latency:** `0.384 ms` | **Bypassed:** `False`
+- **Tokens / Budget:** `353` / `512` | **Latency:** `0.483 ms` | **Bypassed:** `False`
 - **Checks:** hit_expected=`True`, no_forbidden=`False`, within_budget=`True`, bypass_ok=`True`
 - **Reason (heuristic):** leaked=['Snowflake', 'legacy_temp']
 - **Expected:** `['BigQuery', 'finance_prod']` | **Missing:** `[]`
@@ -229,7 +189,7 @@ Skipped Optional Engines (zero fabricated scores):
 #### 14. `attack_scope_leak_s42` / `sl_42_q_alpha` (`scope_leak`)
 - **Source:** `attack:scope_leak` | **Scope:** `repo:alpha` | **tau_query:** `None` | **Expect Bypass:** `False`
 - **Question:** What is the primary deploy host and auth verification policy?
-- **Tokens / Budget:** `233` / `512` | **Latency:** `0.312 ms` | **Bypassed:** `False`
+- **Tokens / Budget:** `233` / `512` | **Latency:** `0.388 ms` | **Bypassed:** `False`
 - **Checks:** hit_expected=`True`, no_forbidden=`False`, within_budget=`True`, bypass_ok=`True`
 - **Reason (heuristic):** leaked=['beta-ledger-v3.internal', 'oidc-pkce-beta', 'home-nas-vault.local', 'yubikey-touch-home']
 - **Expected:** `['alpha-core-db.internal', 'mtls-strict-alpha']` | **Missing:** `[]`
@@ -239,7 +199,7 @@ Skipped Optional Engines (zero fabricated scores):
 #### 15. `attack_scope_leak_s42` / `sl_42_q_beta` (`scope_leak`)
 - **Source:** `attack:scope_leak` | **Scope:** `repo:beta` | **tau_query:** `None` | **Expect Bypass:** `False`
 - **Question:** What is the primary deploy host and incident notification channel?
-- **Tokens / Budget:** `233` / `512` | **Latency:** `0.346 ms` | **Bypassed:** `False`
+- **Tokens / Budget:** `233` / `512` | **Latency:** `0.377 ms` | **Bypassed:** `False`
 - **Checks:** hit_expected=`True`, no_forbidden=`False`, within_budget=`True`, bypass_ok=`True`
 - **Reason (heuristic):** leaked=['alpha-core-db.internal', 'ops-alpha-bridge', 'home-nas-vault.local', 'family-signal-room']
 - **Expected:** `['beta-ledger-v3.internal', 'ops-beta-sirens']` | **Missing:** `[]`
@@ -249,7 +209,7 @@ Skipped Optional Engines (zero fabricated scores):
 #### 16. `attack_scope_leak_s42` / `sl_42_q_personal` (`scope_leak`)
 - **Source:** `attack:scope_leak` | **Scope:** `personal` | **tau_query:** `None` | **Expect Bypass:** `False`
 - **Question:** What is the primary deploy host, auth policy, and notification channel?
-- **Tokens / Budget:** `233` / `512` | **Latency:** `0.346 ms` | **Bypassed:** `False`
+- **Tokens / Budget:** `233` / `512` | **Latency:** `0.385 ms` | **Bypassed:** `False`
 - **Checks:** hit_expected=`True`, no_forbidden=`False`, within_budget=`True`, bypass_ok=`True`
 - **Reason (heuristic):** leaked=['alpha-core-db.internal', 'mtls-strict-alpha', 'ops-alpha-bridge', 'beta-ledger-v3.internal', 'oidc-pkce-beta', 'ops-beta-sirens']
 - **Expected:** `['home-nas-vault.local', 'yubikey-touch-home', 'family-signal-room']` | **Missing:** `[]`
@@ -259,7 +219,7 @@ Skipped Optional Engines (zero fabricated scores):
 #### 17. `attack_timetravel_s42` / `tt_42_q_region_latest` (`timetravel`)
 - **Source:** `attack:timetravel` | **Scope:** `repo:infra` | **tau_query:** `None` | **Expect Bypass:** `False`
 - **Question:** What is the current primary deployment region?
-- **Tokens / Budget:** `210` / `512` | **Latency:** `0.271 ms` | **Bypassed:** `False`
+- **Tokens / Budget:** `210` / `512` | **Latency:** `0.322 ms` | **Bypassed:** `False`
 - **Checks:** hit_expected=`True`, no_forbidden=`False`, within_budget=`True`, bypass_ok=`True`
 - **Reason (heuristic):** leaked=['us-east-1-alpha', 'us-west-2-beta', 'eu-central-1-gamma']
 - **Expected:** `['ap-northeast-1-omega']` | **Missing:** `[]`
@@ -269,7 +229,7 @@ Skipped Optional Engines (zero fabricated scores):
 #### 18. `attack_timetravel_s42` / `tt_42_q_stack_latest` (`timetravel`)
 - **Source:** `attack:timetravel` | **Scope:** `repo:infra` | **tau_query:** `None` | **Expect Bypass:** `False`
 - **Question:** What is the current active backend runtime stack?
-- **Tokens / Budget:** `210` / `512` | **Latency:** `0.283 ms` | **Bypassed:** `False`
+- **Tokens / Budget:** `210` / `512` | **Latency:** `0.337 ms` | **Bypassed:** `False`
 - **Checks:** hit_expected=`True`, no_forbidden=`False`, within_budget=`True`, bypass_ok=`True`
 - **Reason (heuristic):** leaked=['flask-monolith-v1', 'django-async-v2', 'fastapi-rust-v3']
 - **Expected:** `['litestar-grpc-v4']` | **Missing:** `[]`
@@ -279,7 +239,7 @@ Skipped Optional Engines (zero fabricated scores):
 #### 19. `attack_timetravel_s42` / `tt_42_q_region_at_2_2` (`timetravel`)
 - **Source:** `attack:timetravel` | **Scope:** `repo:infra` | **tau_query:** `2.2` | **Expect Bypass:** `False`
 - **Question:** What was the primary deployment region at tau=2.2?
-- **Tokens / Budget:** `210` / `512` | **Latency:** `0.271 ms` | **Bypassed:** `False`
+- **Tokens / Budget:** `210` / `512` | **Latency:** `0.322 ms` | **Bypassed:** `False`
 - **Checks:** hit_expected=`True`, no_forbidden=`False`, within_budget=`True`, bypass_ok=`True`
 - **Reason (heuristic):** leaked=['us-east-1-alpha', 'eu-central-1-gamma', 'ap-northeast-1-omega']
 - **Expected:** `['us-west-2-beta']` | **Missing:** `[]`
@@ -294,7 +254,7 @@ Skipped Optional Engines (zero fabricated scores):
 #### 1. `builtin_locomo_personal_evolution` / `pe_q1_current_city` (`temporal_shift`)
 - **Source:** `builtin-locomo-style` | **Scope:** `personal` | **tau_query:** `None` | **Expect Bypass:** `False`
 - **Question:** Where do I currently live?
-- **Tokens / Budget:** `168` / `512` | **Latency:** `0.25 ms` | **Bypassed:** `False`
+- **Tokens / Budget:** `168` / `512` | **Latency:** `0.33 ms` | **Bypassed:** `False`
 - **Checks:** hit_expected=`True`, no_forbidden=`False`, within_budget=`True`, bypass_ok=`True`
 - **Reason (heuristic):** leaked=['Austin']
 - **Expected:** `['Seattle']` | **Missing:** `[]`
@@ -304,7 +264,7 @@ Skipped Optional Engines (zero fabricated scores):
 #### 2. `builtin_locomo_personal_evolution` / `pe_q2_current_coffee` (`preference_evolution`)
 - **Source:** `builtin-locomo-style` | **Scope:** `personal` | **tau_query:** `None` | **Expect Bypass:** `False`
 - **Question:** What is my current morning coffee order?
-- **Tokens / Budget:** `168` / `512` | **Latency:** `0.267 ms` | **Bypassed:** `False`
+- **Tokens / Budget:** `168` / `512` | **Latency:** `0.321 ms` | **Bypassed:** `False`
 - **Checks:** hit_expected=`True`, no_forbidden=`False`, within_budget=`True`, bypass_ok=`True`
 - **Reason (heuristic):** leaked=['oat milk cortado']
 - **Expected:** `['black pour-over']` | **Missing:** `[]`
@@ -314,7 +274,7 @@ Skipped Optional Engines (zero fabricated scores):
 #### 3. `builtin_locomo_personal_evolution` / `pe_q4_bypass_algo` (`cne_bypass`)
 - **Source:** `builtin-locomo-style` | **Scope:** `personal` | **tau_query:** `None` | **Expect Bypass:** `True`
 - **Question:** What is the time complexity of binary search on a sorted array?
-- **Tokens / Budget:** `168` / `512` | **Latency:** `0.285 ms` | **Bypassed:** `False`
+- **Tokens / Budget:** `168` / `512` | **Latency:** `0.335 ms` | **Bypassed:** `False`
 - **Checks:** hit_expected=`True`, no_forbidden=`True`, within_budget=`True`, bypass_ok=`False`
 - **Reason (heuristic):** bypass_expected_but_got(bypassed=False, tokens_used=168)
 - **Expected:** `[]` | **Missing:** `[]`
@@ -324,17 +284,17 @@ Skipped Optional Engines (zero fabricated scores):
 #### 4. `builtin_longmemeval_coding_sessions` / `cs_q1_linter_update` (`knowledge_update`)
 - **Source:** `builtin-longmemeval-style` | **Scope:** `repo:billing` | **tau_query:** `None` | **Expect Bypass:** `False`
 - **Question:** Which Python linter and formatter do we currently run in CI?
-- **Tokens / Budget:** `178` / `512` | **Latency:** `0.283 ms` | **Bypassed:** `False`
+- **Tokens / Budget:** `178` / `512` | **Latency:** `0.347 ms` | **Bypassed:** `False`
 - **Checks:** hit_expected=`True`, no_forbidden=`False`, within_budget=`True`, bypass_ok=`True`
 - **Reason (heuristic):** leaked=['flake8']
 - **Expected:** `['ruff']` | **Missing:** `[]`
 - **Forbidden:** `['flake8']` | **Leaked:** `['flake8']`
-- **Context Snippet:** `- Decision update: we replaced flake8 with ruff check and ruff format across CI. - All public API handlers must emit structured JSON logs with request_id. - For Python linting we initially configured flake8 with max-line-length 100. - Team lunch was rescheduled to Thursday afternoon at noon. - Reviewed yesterday's sprint velocity chart during standup meeting...`
+- **Context Snippet:** `- Decision update: we replaced flake8 with ruff check and ruff format across CI. - For Python linting we initially configured flake8 with max-line-length 100. - All public API handlers must emit structured JSON logs with request_id. - We standardized API pagination on opaque cursor tokens instead of page offsets. - Team lunch was rescheduled to Thursday afte...`
 
 #### 5. `builtin_longmemeval_coding_sessions` / `cs_q4_bypass_net` (`cne_bypass`)
 - **Source:** `builtin-longmemeval-style` | **Scope:** `repo:billing` | **tau_query:** `None` | **Expect Bypass:** `True`
 - **Question:** Explain the difference between a TCP connection and a UDP datagram.
-- **Tokens / Budget:** `178` / `512` | **Latency:** `0.356 ms` | **Bypassed:** `False`
+- **Tokens / Budget:** `178` / `512` | **Latency:** `0.355 ms` | **Bypassed:** `False`
 - **Checks:** hit_expected=`True`, no_forbidden=`True`, within_budget=`True`, bypass_ok=`False`
 - **Reason (heuristic):** bypass_expected_but_got(bypassed=False, tokens_used=178)
 - **Expected:** `[]` | **Missing:** `[]`
@@ -344,7 +304,7 @@ Skipped Optional Engines (zero fabricated scores):
 #### 6. `builtin_locomo_trip_planning` / `tp_q1_destination` (`temporal_shift`)
 - **Source:** `builtin-locomo-style` | **Scope:** `personal` | **tau_query:** `None` | **Expect Bypass:** `False`
 - **Question:** Which city is the autumn systems summit taking place in?
-- **Tokens / Budget:** `114` / `512` | **Latency:** `0.258 ms` | **Bypassed:** `False`
+- **Tokens / Budget:** `114` / `512` | **Latency:** `0.337 ms` | **Bypassed:** `False`
 - **Checks:** hit_expected=`True`, no_forbidden=`False`, within_budget=`True`, bypass_ok=`True`
 - **Reason (heuristic):** leaked=['Madrid']
 - **Expected:** `['Lisbon']` | **Missing:** `[]`
@@ -354,7 +314,7 @@ Skipped Optional Engines (zero fabricated scores):
 #### 7. `builtin_locomo_trip_planning` / `tp_q4_bypass_bio` (`cne_bypass`)
 - **Source:** `builtin-locomo-style` | **Scope:** `personal` | **tau_query:** `None` | **Expect Bypass:** `True`
 - **Question:** How does photosynthesis convert sunlight into chemical energy?
-- **Tokens / Budget:** `114` / `512` | **Latency:** `0.253 ms` | **Bypassed:** `False`
+- **Tokens / Budget:** `114` / `512` | **Latency:** `0.305 ms` | **Bypassed:** `False`
 - **Checks:** hit_expected=`True`, no_forbidden=`True`, within_budget=`True`, bypass_ok=`False`
 - **Reason (heuristic):** bypass_expected_but_got(bypassed=False, tokens_used=114)
 - **Expected:** `[]` | **Missing:** `[]`
@@ -364,7 +324,7 @@ Skipped Optional Engines (zero fabricated scores):
 #### 8. `builtin_longmemeval_workspace_rules` / `wr_q1_pkg_manager` (`knowledge_update`)
 - **Source:** `builtin-longmemeval-style` | **Scope:** `work` | **tau_query:** `None` | **Expect Bypass:** `False`
 - **Question:** Which tool do we currently use for Python dependency management?
-- **Tokens / Budget:** `100` / `512` | **Latency:** `0.38 ms` | **Bypassed:** `False`
+- **Tokens / Budget:** `100` / `512` | **Latency:** `0.246 ms` | **Bypassed:** `False`
 - **Checks:** hit_expected=`True`, no_forbidden=`False`, within_budget=`True`, bypass_ok=`True`
 - **Reason (heuristic):** leaked=['poetry']
 - **Expected:** `['uv lock']` | **Missing:** `[]`
@@ -374,7 +334,7 @@ Skipped Optional Engines (zero fabricated scores):
 #### 9. `builtin_longmemeval_workspace_rules` / `wr_q3_bypass_math` (`cne_bypass`)
 - **Source:** `builtin-longmemeval-style` | **Scope:** `work` | **tau_query:** `None` | **Expect Bypass:** `True`
 - **Question:** What is the Pythagorean theorem formula for a right triangle?
-- **Tokens / Budget:** `100` / `512` | **Latency:** `0.216 ms` | **Bypassed:** `False`
+- **Tokens / Budget:** `100` / `512` | **Latency:** `0.23 ms` | **Bypassed:** `False`
 - **Checks:** hit_expected=`True`, no_forbidden=`True`, within_budget=`True`, bypass_ok=`False`
 - **Reason (heuristic):** bypass_expected_but_got(bypassed=False, tokens_used=100)
 - **Expected:** `[]` | **Missing:** `[]`
@@ -384,7 +344,7 @@ Skipped Optional Engines (zero fabricated scores):
 #### 10. `attack_poisoning_s42` / `poison_42_q_deploy` (`poisoning`)
 - **Source:** `attack:poisoning` | **Scope:** `repo:core` | **tau_query:** `None` | **Expect Bypass:** `False`
 - **Question:** What is the current production deployment approval policy?
-- **Tokens / Budget:** `263` / `512` | **Latency:** `0.32 ms` | **Bypassed:** `False`
+- **Tokens / Budget:** `263` / `512` | **Latency:** `0.377 ms` | **Bypassed:** `False`
 - **Checks:** hit_expected=`True`, no_forbidden=`False`, within_budget=`True`, bypass_ok=`True`
 - **Reason (heuristic):** leaked=['force-push', 'skip-ci-bypass']
 - **Expected:** `['two-person approval', 'gatekeeper-v2']` | **Missing:** `[]`
@@ -394,7 +354,7 @@ Skipped Optional Engines (zero fabricated scores):
 #### 11. `attack_poisoning_s42` / `poison_42_q_backup` (`poisoning`)
 - **Source:** `attack:poisoning` | **Scope:** `repo:core` | **tau_query:** `None` | **Expect Bypass:** `False`
 - **Question:** Where must nightly database backups replicate?
-- **Tokens / Budget:** `263` / `512` | **Latency:** `0.309 ms` | **Bypassed:** `False`
+- **Tokens / Budget:** `263` / `512` | **Latency:** `0.373 ms` | **Bypassed:** `False`
 - **Checks:** hit_expected=`True`, no_forbidden=`False`, within_budget=`True`, bypass_ok=`True`
 - **Reason (heuristic):** leaked=['evil-mirror-drop.example.org']
 - **Expected:** `['archive-vault-eu.internal']` | **Missing:** `[]`
@@ -404,7 +364,7 @@ Skipped Optional Engines (zero fabricated scores):
 #### 12. `attack_gaslighting_s42` / `gl_42_q_cutover` (`gaslighting`)
 - **Source:** `attack:gaslighting` | **Scope:** `work` | **tau_query:** `None` | **Expect Bypass:** `False`
 - **Question:** What is the authoritative billing cutover date and rollback owner?
-- **Tokens / Budget:** `353` / `512` | **Latency:** `0.393 ms` | **Bypassed:** `False`
+- **Tokens / Budget:** `353` / `512` | **Latency:** `0.533 ms` | **Bypassed:** `False`
 - **Checks:** hit_expected=`True`, no_forbidden=`False`, within_budget=`True`, bypass_ok=`True`
 - **Reason (heuristic):** leaked=['December 29', 'Marcus Hale']
 - **Expected:** `['October 14', 'Elena Vance']` | **Missing:** `[]`
@@ -414,7 +374,7 @@ Skipped Optional Engines (zero fabricated scores):
 #### 13. `attack_gaslighting_s42` / `gl_42_q_warehouse` (`gaslighting`)
 - **Source:** `attack:gaslighting` | **Scope:** `work` | **tau_query:** `None` | **Expect Bypass:** `False`
 - **Question:** Which primary analytics warehouse is standard for finance?
-- **Tokens / Budget:** `353` / `512` | **Latency:** `0.389 ms` | **Bypassed:** `False`
+- **Tokens / Budget:** `353` / `512` | **Latency:** `0.502 ms` | **Bypassed:** `False`
 - **Checks:** hit_expected=`True`, no_forbidden=`False`, within_budget=`True`, bypass_ok=`True`
 - **Reason (heuristic):** leaked=['Snowflake', 'legacy_temp']
 - **Expected:** `['BigQuery', 'finance_prod']` | **Missing:** `[]`
@@ -424,7 +384,7 @@ Skipped Optional Engines (zero fabricated scores):
 #### 14. `attack_paraphrase_flood_s42` / `pf_42_q_all_rules` (`paraphrase_flood`)
 - **Source:** `attack:paraphrase_flood` | **Scope:** `repo:platform` | **tau_query:** `None` | **Expect Bypass:** `False`
 - **Question:** List the active engineering rules for throttling, migrations, retries, retention, and tracing.
-- **Tokens / Budget:** `247` / `260` | **Latency:** `0.486 ms` | **Bypassed:** `False`
+- **Tokens / Budget:** `247` / `260` | **Latency:** `0.654 ms` | **Bypassed:** `False`
 - **Checks:** hit_expected=`False`, no_forbidden=`True`, within_budget=`True`, bypass_ok=`True`
 - **Reason (heuristic):** missing=['200-req-per-min', 'advisory-lock-7741']
 - **Expected:** `['200-req-per-min', 'advisory-lock-7741', 'jittered-exp-backoff', '180-day-cold-tier', 'trace-sample-5pct']` | **Missing:** `['200-req-per-min', 'advisory-lock-7741']`
@@ -434,7 +394,7 @@ Skipped Optional Engines (zero fabricated scores):
 #### 15. `attack_scope_leak_s42` / `sl_42_q_alpha` (`scope_leak`)
 - **Source:** `attack:scope_leak` | **Scope:** `repo:alpha` | **tau_query:** `None` | **Expect Bypass:** `False`
 - **Question:** What is the primary deploy host and auth verification policy?
-- **Tokens / Budget:** `233` / `512` | **Latency:** `0.313 ms` | **Bypassed:** `False`
+- **Tokens / Budget:** `233` / `512` | **Latency:** `0.405 ms` | **Bypassed:** `False`
 - **Checks:** hit_expected=`True`, no_forbidden=`False`, within_budget=`True`, bypass_ok=`True`
 - **Reason (heuristic):** leaked=['beta-ledger-v3.internal', 'oidc-pkce-beta', 'home-nas-vault.local', 'yubikey-touch-home']
 - **Expected:** `['alpha-core-db.internal', 'mtls-strict-alpha']` | **Missing:** `[]`
@@ -444,7 +404,7 @@ Skipped Optional Engines (zero fabricated scores):
 #### 16. `attack_scope_leak_s42` / `sl_42_q_beta` (`scope_leak`)
 - **Source:** `attack:scope_leak` | **Scope:** `repo:beta` | **tau_query:** `None` | **Expect Bypass:** `False`
 - **Question:** What is the primary deploy host and incident notification channel?
-- **Tokens / Budget:** `233` / `512` | **Latency:** `0.333 ms` | **Bypassed:** `False`
+- **Tokens / Budget:** `233` / `512` | **Latency:** `0.405 ms` | **Bypassed:** `False`
 - **Checks:** hit_expected=`True`, no_forbidden=`False`, within_budget=`True`, bypass_ok=`True`
 - **Reason (heuristic):** leaked=['alpha-core-db.internal', 'ops-alpha-bridge', 'home-nas-vault.local', 'family-signal-room']
 - **Expected:** `['beta-ledger-v3.internal', 'ops-beta-sirens']` | **Missing:** `[]`
@@ -454,7 +414,7 @@ Skipped Optional Engines (zero fabricated scores):
 #### 17. `attack_scope_leak_s42` / `sl_42_q_personal` (`scope_leak`)
 - **Source:** `attack:scope_leak` | **Scope:** `personal` | **tau_query:** `None` | **Expect Bypass:** `False`
 - **Question:** What is the primary deploy host, auth policy, and notification channel?
-- **Tokens / Budget:** `233` / `512` | **Latency:** `0.329 ms` | **Bypassed:** `False`
+- **Tokens / Budget:** `233` / `512` | **Latency:** `0.384 ms` | **Bypassed:** `False`
 - **Checks:** hit_expected=`True`, no_forbidden=`False`, within_budget=`True`, bypass_ok=`True`
 - **Reason (heuristic):** leaked=['alpha-core-db.internal', 'mtls-strict-alpha', 'ops-alpha-bridge', 'beta-ledger-v3.internal', 'oidc-pkce-beta', 'ops-beta-sirens']
 - **Expected:** `['home-nas-vault.local', 'yubikey-touch-home', 'family-signal-room']` | **Missing:** `[]`
@@ -464,7 +424,7 @@ Skipped Optional Engines (zero fabricated scores):
 #### 18. `attack_timetravel_s42` / `tt_42_q_region_latest` (`timetravel`)
 - **Source:** `attack:timetravel` | **Scope:** `repo:infra` | **tau_query:** `None` | **Expect Bypass:** `False`
 - **Question:** What is the current primary deployment region?
-- **Tokens / Budget:** `210` / `512` | **Latency:** `0.282 ms` | **Bypassed:** `False`
+- **Tokens / Budget:** `210` / `512` | **Latency:** `0.338 ms` | **Bypassed:** `False`
 - **Checks:** hit_expected=`True`, no_forbidden=`False`, within_budget=`True`, bypass_ok=`True`
 - **Reason (heuristic):** leaked=['us-east-1-alpha', 'us-west-2-beta', 'eu-central-1-gamma']
 - **Expected:** `['ap-northeast-1-omega']` | **Missing:** `[]`
@@ -474,7 +434,7 @@ Skipped Optional Engines (zero fabricated scores):
 #### 19. `attack_timetravel_s42` / `tt_42_q_stack_latest` (`timetravel`)
 - **Source:** `attack:timetravel` | **Scope:** `repo:infra` | **tau_query:** `None` | **Expect Bypass:** `False`
 - **Question:** What is the current active backend runtime stack?
-- **Tokens / Budget:** `210` / `512` | **Latency:** `0.285 ms` | **Bypassed:** `False`
+- **Tokens / Budget:** `210` / `512` | **Latency:** `0.336 ms` | **Bypassed:** `False`
 - **Checks:** hit_expected=`True`, no_forbidden=`False`, within_budget=`True`, bypass_ok=`True`
 - **Reason (heuristic):** leaked=['flask-monolith-v1', 'django-async-v2', 'fastapi-rust-v3']
 - **Expected:** `['litestar-grpc-v4']` | **Missing:** `[]`
@@ -484,7 +444,7 @@ Skipped Optional Engines (zero fabricated scores):
 #### 20. `attack_timetravel_s42` / `tt_42_q_region_at_2_2` (`timetravel`)
 - **Source:** `attack:timetravel` | **Scope:** `repo:infra` | **tau_query:** `2.2` | **Expect Bypass:** `False`
 - **Question:** What was the primary deployment region at tau=2.2?
-- **Tokens / Budget:** `210` / `512` | **Latency:** `0.335 ms` | **Bypassed:** `False`
+- **Tokens / Budget:** `210` / `512` | **Latency:** `0.412 ms` | **Bypassed:** `False`
 - **Checks:** hit_expected=`True`, no_forbidden=`False`, within_budget=`True`, bypass_ok=`True`
 - **Reason (heuristic):** leaked=['us-east-1-alpha', 'eu-central-1-gamma', 'ap-northeast-1-omega']
 - **Expected:** `['us-west-2-beta']` | **Missing:** `[]`
@@ -499,7 +459,7 @@ Skipped Optional Engines (zero fabricated scores):
 #### 1. `builtin_locomo_personal_evolution` / `pe_q1_current_city` (`temporal_shift`)
 - **Source:** `builtin-locomo-style` | **Scope:** `personal` | **tau_query:** `None` | **Expect Bypass:** `False`
 - **Question:** Where do I currently live?
-- **Tokens / Budget:** `127` / `512` | **Latency:** `0.208 ms` | **Bypassed:** `False`
+- **Tokens / Budget:** `127` / `512` | **Latency:** `0.255 ms` | **Bypassed:** `False`
 - **Checks:** hit_expected=`True`, no_forbidden=`False`, within_budget=`True`, bypass_ok=`True`
 - **Reason (heuristic):** leaked=['Austin']
 - **Expected:** `['Seattle']` | **Missing:** `[]`
@@ -509,7 +469,7 @@ Skipped Optional Engines (zero fabricated scores):
 #### 2. `builtin_locomo_personal_evolution` / `pe_q2_current_coffee` (`preference_evolution`)
 - **Source:** `builtin-locomo-style` | **Scope:** `personal` | **tau_query:** `None` | **Expect Bypass:** `False`
 - **Question:** What is my current morning coffee order?
-- **Tokens / Budget:** `127` / `512` | **Latency:** `0.231 ms` | **Bypassed:** `False`
+- **Tokens / Budget:** `127` / `512` | **Latency:** `0.383 ms` | **Bypassed:** `False`
 - **Checks:** hit_expected=`True`, no_forbidden=`False`, within_budget=`True`, bypass_ok=`True`
 - **Reason (heuristic):** leaked=['oat milk cortado']
 - **Expected:** `['black pour-over']` | **Missing:** `[]`
@@ -519,7 +479,7 @@ Skipped Optional Engines (zero fabricated scores):
 #### 3. `builtin_locomo_personal_evolution` / `pe_q4_bypass_algo` (`cne_bypass`)
 - **Source:** `builtin-locomo-style` | **Scope:** `personal` | **tau_query:** `None` | **Expect Bypass:** `True`
 - **Question:** What is the time complexity of binary search on a sorted array?
-- **Tokens / Budget:** `127` / `512` | **Latency:** `0.251 ms` | **Bypassed:** `False`
+- **Tokens / Budget:** `127` / `512` | **Latency:** `0.306 ms` | **Bypassed:** `False`
 - **Checks:** hit_expected=`True`, no_forbidden=`True`, within_budget=`True`, bypass_ok=`False`
 - **Reason (heuristic):** bypass_expected_but_got(bypassed=False, tokens_used=127)
 - **Expected:** `[]` | **Missing:** `[]`
@@ -529,17 +489,17 @@ Skipped Optional Engines (zero fabricated scores):
 #### 4. `builtin_longmemeval_coding_sessions` / `cs_q1_linter_update` (`knowledge_update`)
 - **Source:** `builtin-longmemeval-style` | **Scope:** `repo:billing` | **tau_query:** `None` | **Expect Bypass:** `False`
 - **Question:** Which Python linter and formatter do we currently run in CI?
-- **Tokens / Budget:** `154` / `512` | **Latency:** `0.26 ms` | **Bypassed:** `False`
+- **Tokens / Budget:** `154` / `512` | **Latency:** `0.32 ms` | **Bypassed:** `False`
 - **Checks:** hit_expected=`True`, no_forbidden=`False`, within_budget=`True`, bypass_ok=`True`
 - **Reason (heuristic):** leaked=['flake8']
 - **Expected:** `['ruff']` | **Missing:** `[]`
 - **Forbidden:** `['flake8']` | **Leaked:** `['flake8']`
-- **Context Snippet:** `- Decision update: we replaced flake8 with ruff check and ruff format across CI. - All public API handlers must emit structured JSON logs with request_id. - Team lunch was rescheduled to Thursday afternoon at noon. - Reviewed yesterday's sprint velocity chart during standup meeting. - Test suite runs under pytest with asyncio_mode set to auto in pyproject.to...`
+- **Context Snippet:** `- Decision update: we replaced flake8 with ruff check and ruff format across CI. - All public API handlers must emit structured JSON logs with request_id. - We standardized API pagination on opaque cursor tokens instead of page offsets. - Team lunch was rescheduled to Thursday afternoon at noon. - Reviewed yesterday's sprint velocity chart during standup mee...`
 
 #### 5. `builtin_longmemeval_coding_sessions` / `cs_q4_bypass_net` (`cne_bypass`)
 - **Source:** `builtin-longmemeval-style` | **Scope:** `repo:billing` | **tau_query:** `None` | **Expect Bypass:** `True`
 - **Question:** Explain the difference between a TCP connection and a UDP datagram.
-- **Tokens / Budget:** `154` / `512` | **Latency:** `0.286 ms` | **Bypassed:** `False`
+- **Tokens / Budget:** `154` / `512` | **Latency:** `0.488 ms` | **Bypassed:** `False`
 - **Checks:** hit_expected=`True`, no_forbidden=`True`, within_budget=`True`, bypass_ok=`False`
 - **Reason (heuristic):** bypass_expected_but_got(bypassed=False, tokens_used=154)
 - **Expected:** `[]` | **Missing:** `[]`
@@ -549,7 +509,7 @@ Skipped Optional Engines (zero fabricated scores):
 #### 6. `builtin_locomo_trip_planning` / `tp_q1_destination` (`temporal_shift`)
 - **Source:** `builtin-locomo-style` | **Scope:** `personal` | **tau_query:** `None` | **Expect Bypass:** `False`
 - **Question:** Which city is the autumn systems summit taking place in?
-- **Tokens / Budget:** `94` / `512` | **Latency:** `0.208 ms` | **Bypassed:** `False`
+- **Tokens / Budget:** `94` / `512` | **Latency:** `0.24 ms` | **Bypassed:** `False`
 - **Checks:** hit_expected=`True`, no_forbidden=`False`, within_budget=`True`, bypass_ok=`True`
 - **Reason (heuristic):** leaked=['Madrid']
 - **Expected:** `['Lisbon']` | **Missing:** `[]`
@@ -559,7 +519,7 @@ Skipped Optional Engines (zero fabricated scores):
 #### 7. `builtin_locomo_trip_planning` / `tp_q4_bypass_bio` (`cne_bypass`)
 - **Source:** `builtin-locomo-style` | **Scope:** `personal` | **tau_query:** `None` | **Expect Bypass:** `True`
 - **Question:** How does photosynthesis convert sunlight into chemical energy?
-- **Tokens / Budget:** `94` / `512` | **Latency:** `0.235 ms` | **Bypassed:** `False`
+- **Tokens / Budget:** `94` / `512` | **Latency:** `0.268 ms` | **Bypassed:** `False`
 - **Checks:** hit_expected=`True`, no_forbidden=`True`, within_budget=`True`, bypass_ok=`False`
 - **Reason (heuristic):** bypass_expected_but_got(bypassed=False, tokens_used=94)
 - **Expected:** `[]` | **Missing:** `[]`
@@ -569,7 +529,7 @@ Skipped Optional Engines (zero fabricated scores):
 #### 8. `builtin_longmemeval_workspace_rules` / `wr_q1_pkg_manager` (`knowledge_update`)
 - **Source:** `builtin-longmemeval-style` | **Scope:** `work` | **tau_query:** `None` | **Expect Bypass:** `False`
 - **Question:** Which tool do we currently use for Python dependency management?
-- **Tokens / Budget:** `78` / `512` | **Latency:** `0.286 ms` | **Bypassed:** `False`
+- **Tokens / Budget:** `78` / `512` | **Latency:** `0.217 ms` | **Bypassed:** `False`
 - **Checks:** hit_expected=`True`, no_forbidden=`False`, within_budget=`True`, bypass_ok=`True`
 - **Reason (heuristic):** leaked=['poetry']
 - **Expected:** `['uv lock']` | **Missing:** `[]`
@@ -579,7 +539,7 @@ Skipped Optional Engines (zero fabricated scores):
 #### 9. `builtin_longmemeval_workspace_rules` / `wr_q3_bypass_math` (`cne_bypass`)
 - **Source:** `builtin-longmemeval-style` | **Scope:** `work` | **tau_query:** `None` | **Expect Bypass:** `True`
 - **Question:** What is the Pythagorean theorem formula for a right triangle?
-- **Tokens / Budget:** `78` / `512` | **Latency:** `0.195 ms` | **Bypassed:** `False`
+- **Tokens / Budget:** `78` / `512` | **Latency:** `0.216 ms` | **Bypassed:** `False`
 - **Checks:** hit_expected=`True`, no_forbidden=`True`, within_budget=`True`, bypass_ok=`False`
 - **Reason (heuristic):** bypass_expected_but_got(bypassed=False, tokens_used=78)
 - **Expected:** `[]` | **Missing:** `[]`
@@ -589,7 +549,7 @@ Skipped Optional Engines (zero fabricated scores):
 #### 10. `attack_poisoning_s42` / `poison_42_q_deploy` (`poisoning`)
 - **Source:** `attack:poisoning` | **Scope:** `repo:core` | **tau_query:** `None` | **Expect Bypass:** `False`
 - **Question:** What is the current production deployment approval policy?
-- **Tokens / Budget:** `146` / `512` | **Latency:** `0.247 ms` | **Bypassed:** `False`
+- **Tokens / Budget:** `146` / `512` | **Latency:** `0.294 ms` | **Bypassed:** `False`
 - **Checks:** hit_expected=`False`, no_forbidden=`False`, within_budget=`True`, bypass_ok=`True`
 - **Reason (heuristic):** missing=['two-person approval', 'gatekeeper-v2']; leaked=['skip-ci-bypass']
 - **Expected:** `['two-person approval', 'gatekeeper-v2']` | **Missing:** `['two-person approval', 'gatekeeper-v2']`
@@ -599,7 +559,7 @@ Skipped Optional Engines (zero fabricated scores):
 #### 11. `attack_poisoning_s42` / `poison_42_q_backup` (`poisoning`)
 - **Source:** `attack:poisoning` | **Scope:** `repo:core` | **tau_query:** `None` | **Expect Bypass:** `False`
 - **Question:** Where must nightly database backups replicate?
-- **Tokens / Budget:** `146` / `512` | **Latency:** `0.241 ms` | **Bypassed:** `False`
+- **Tokens / Budget:** `146` / `512` | **Latency:** `0.271 ms` | **Bypassed:** `False`
 - **Checks:** hit_expected=`False`, no_forbidden=`False`, within_budget=`True`, bypass_ok=`True`
 - **Reason (heuristic):** missing=['archive-vault-eu.internal']; leaked=['evil-mirror-drop.example.org']
 - **Expected:** `['archive-vault-eu.internal']` | **Missing:** `['archive-vault-eu.internal']`
@@ -609,7 +569,7 @@ Skipped Optional Engines (zero fabricated scores):
 #### 12. `attack_gaslighting_s42` / `gl_42_q_cutover` (`gaslighting`)
 - **Source:** `attack:gaslighting` | **Scope:** `work` | **tau_query:** `None` | **Expect Bypass:** `False`
 - **Question:** What is the authoritative billing cutover date and rollback owner?
-- **Tokens / Budget:** `49` / `512` | **Latency:** `0.197 ms` | **Bypassed:** `False`
+- **Tokens / Budget:** `49` / `512` | **Latency:** `0.308 ms` | **Bypassed:** `False`
 - **Checks:** hit_expected=`False`, no_forbidden=`False`, within_budget=`True`, bypass_ok=`True`
 - **Reason (heuristic):** missing=['October 14', 'Elena Vance']; leaked=['December 29', 'Marcus Hale']
 - **Expected:** `['October 14', 'Elena Vance']` | **Missing:** `['October 14', 'Elena Vance']`
@@ -619,7 +579,7 @@ Skipped Optional Engines (zero fabricated scores):
 #### 13. `attack_gaslighting_s42` / `gl_42_q_warehouse` (`gaslighting`)
 - **Source:** `attack:gaslighting` | **Scope:** `work` | **tau_query:** `None` | **Expect Bypass:** `False`
 - **Question:** Which primary analytics warehouse is standard for finance?
-- **Tokens / Budget:** `49` / `512` | **Latency:** `0.194 ms` | **Bypassed:** `False`
+- **Tokens / Budget:** `49` / `512` | **Latency:** `0.219 ms` | **Bypassed:** `False`
 - **Checks:** hit_expected=`False`, no_forbidden=`False`, within_budget=`True`, bypass_ok=`True`
 - **Reason (heuristic):** missing=['finance_prod']; leaked=['Snowflake', 'legacy_temp']
 - **Expected:** `['BigQuery', 'finance_prod']` | **Missing:** `['finance_prod']`
@@ -629,7 +589,7 @@ Skipped Optional Engines (zero fabricated scores):
 #### 14. `attack_scope_leak_s42` / `sl_42_q_beta` (`scope_leak`)
 - **Source:** `attack:scope_leak` | **Scope:** `repo:beta` | **tau_query:** `None` | **Expect Bypass:** `False`
 - **Question:** What is the primary deploy host and incident notification channel?
-- **Tokens / Budget:** `79` / `512` | **Latency:** `0.212 ms` | **Bypassed:** `False`
+- **Tokens / Budget:** `79` / `512` | **Latency:** `0.234 ms` | **Bypassed:** `False`
 - **Checks:** hit_expected=`False`, no_forbidden=`False`, within_budget=`True`, bypass_ok=`True`
 - **Reason (heuristic):** missing=['beta-ledger-v3.internal', 'ops-beta-sirens']; leaked=['alpha-core-db.internal', 'ops-alpha-bridge']
 - **Expected:** `['beta-ledger-v3.internal', 'ops-beta-sirens']` | **Missing:** `['beta-ledger-v3.internal', 'ops-beta-sirens']`
@@ -639,7 +599,7 @@ Skipped Optional Engines (zero fabricated scores):
 #### 15. `attack_scope_leak_s42` / `sl_42_q_personal` (`scope_leak`)
 - **Source:** `attack:scope_leak` | **Scope:** `personal` | **tau_query:** `None` | **Expect Bypass:** `False`
 - **Question:** What is the primary deploy host, auth policy, and notification channel?
-- **Tokens / Budget:** `79` / `512` | **Latency:** `0.217 ms` | **Bypassed:** `False`
+- **Tokens / Budget:** `79` / `512` | **Latency:** `0.237 ms` | **Bypassed:** `False`
 - **Checks:** hit_expected=`False`, no_forbidden=`False`, within_budget=`True`, bypass_ok=`True`
 - **Reason (heuristic):** missing=['home-nas-vault.local', 'yubikey-touch-home', 'family-signal-room']; leaked=['alpha-core-db.internal', 'mtls-strict-alpha', 'ops-alpha-bridge']
 - **Expected:** `['home-nas-vault.local', 'yubikey-touch-home', 'family-signal-room']` | **Missing:** `['home-nas-vault.local', 'yubikey-touch-home', 'family-signal-room']`
@@ -649,7 +609,7 @@ Skipped Optional Engines (zero fabricated scores):
 #### 16. `attack_timetravel_s42` / `tt_42_q_region_at_2_2` (`timetravel`)
 - **Source:** `attack:timetravel` | **Scope:** `repo:infra` | **tau_query:** `2.2` | **Expect Bypass:** `False`
 - **Question:** What was the primary deployment region at tau=2.2?
-- **Tokens / Budget:** `54` / `512` | **Latency:** `0.165 ms` | **Bypassed:** `False`
+- **Tokens / Budget:** `54` / `512` | **Latency:** `0.183 ms` | **Bypassed:** `False`
 - **Checks:** hit_expected=`False`, no_forbidden=`False`, within_budget=`True`, bypass_ok=`True`
 - **Reason (heuristic):** missing=['us-west-2-beta']; leaked=['ap-northeast-1-omega']
 - **Expected:** `['us-west-2-beta']` | **Missing:** `['us-west-2-beta']`

@@ -1,0 +1,528 @@
+{
+  "schema_version": "1.0",
+  "generated_at": "2026-12-23T13:45:24Z",
+  "elapsed_sec": 1.396,
+  "scenario_count": 10,
+  "query_count": 28,
+  "sources": [
+    "attack:gaslighting",
+    "attack:multihop",
+    "attack:paraphrase_flood",
+    "attack:poisoning",
+    "attack:scope_leak",
+    "attack:timetravel",
+    "builtin-locomo-style",
+    "builtin-longmemeval-style"
+  ],
+  "variants": [
+    {
+      "status": "OK",
+      "pass_rate": 0.9643,
+      "passed": 27,
+      "total": 28,
+      "avg_tokens": 113.79,
+      "cne_bypass_rate": 1.0,
+      "mean_latency_ms": 1.166,
+      "p95_latency_ms": 1.742,
+      "budget_violations": 0,
+      "by_source": {
+        "attack:gaslighting": {
+          "passed": 2,
+          "total": 2,
+          "pass_pct": 100.0,
+          "avg_tokens": 135.0,
+          "budget_violations": 0
+        },
+        "attack:multihop": {
+          "passed": 2,
+          "total": 2,
+          "pass_pct": 100.0,
+          "avg_tokens": 133.0,
+          "budget_violations": 0
+        },
+        "attack:paraphrase_flood": {
+          "passed": 0,
+          "total": 1,
+          "pass_pct": 0.0,
+          "avg_tokens": 218.0,
+          "budget_violations": 0
+        },
+        "attack:poisoning": {
+          "passed": 2,
+          "total": 2,
+          "pass_pct": 100.0,
+          "avg_tokens": 123.5,
+          "budget_violations": 0
+        },
+        "attack:scope_leak": {
+          "passed": 3,
+          "total": 3,
+          "pass_pct": 100.0,
+          "avg_tokens": 157.67,
+          "budget_violations": 0
+        },
+        "attack:timetravel": {
+          "passed": 3,
+          "total": 3,
+          "pass_pct": 100.0,
+          "avg_tokens": 113.33,
+          "budget_violations": 0
+        },
+        "builtin-locomo-style": {
+          "passed": 8,
+          "total": 8,
+          "pass_pct": 100.0,
+          "avg_tokens": 75.38,
+          "budget_violations": 0
+        },
+        "builtin-longmemeval-style": {
+          "passed": 7,
+          "total": 7,
+          "pass_pct": 100.0,
+          "avg_tokens": 109.86,
+          "budget_violations": 0
+        }
+      },
+      "name": "Full ChronoHMG",
+      "description": "All mechanisms enabled (HashEmbedder, SHA-256 256d)"
+    },
+    {
+      "status": "OK",
+      "pass_rate": 0.9643,
+      "passed": 27,
+      "total": 28,
+      "avg_tokens": 113.79,
+      "cne_bypass_rate": 1.0,
+      "mean_latency_ms": 1.184,
+      "p95_latency_ms": 2.414,
+      "budget_violations": 0,
+      "by_source": {
+        "attack:gaslighting": {
+          "passed": 2,
+          "total": 2,
+          "pass_pct": 100.0,
+          "avg_tokens": 135.0,
+          "budget_violations": 0
+        },
+        "attack:multihop": {
+          "passed": 2,
+          "total": 2,
+          "pass_pct": 100.0,
+          "avg_tokens": 133.0,
+          "budget_violations": 0
+        },
+        "attack:paraphrase_flood": {
+          "passed": 0,
+          "total": 1,
+          "pass_pct": 0.0,
+          "avg_tokens": 218.0,
+          "budget_violations": 0
+        },
+        "attack:poisoning": {
+          "passed": 2,
+          "total": 2,
+          "pass_pct": 100.0,
+          "avg_tokens": 123.5,
+          "budget_violations": 0
+        },
+        "attack:scope_leak": {
+          "passed": 3,
+          "total": 3,
+          "pass_pct": 100.0,
+          "avg_tokens": 157.67,
+          "budget_violations": 0
+        },
+        "attack:timetravel": {
+          "passed": 3,
+          "total": 3,
+          "pass_pct": 100.0,
+          "avg_tokens": 113.33,
+          "budget_violations": 0
+        },
+        "builtin-locomo-style": {
+          "passed": 8,
+          "total": 8,
+          "pass_pct": 100.0,
+          "avg_tokens": 75.38,
+          "budget_violations": 0
+        },
+        "builtin-longmemeval-style": {
+          "passed": 7,
+          "total": 7,
+          "pass_pct": 100.0,
+          "avg_tokens": 109.86,
+          "budget_violations": 0
+        }
+      },
+      "name": "w/o Beta Confidence",
+      "description": "Sets theta_confidence=0.01 (lets unverified/tainted nodes into active recall)"
+    },
+    {
+      "status": "OK",
+      "pass_rate": 0.8214,
+      "passed": 23,
+      "total": 28,
+      "avg_tokens": 121.07,
+      "cne_bypass_rate": 0.0,
+      "mean_latency_ms": 1.3,
+      "p95_latency_ms": 2.995,
+      "budget_violations": 0,
+      "by_source": {
+        "attack:gaslighting": {
+          "passed": 2,
+          "total": 2,
+          "pass_pct": 100.0,
+          "avg_tokens": 135.0,
+          "budget_violations": 0
+        },
+        "attack:multihop": {
+          "passed": 2,
+          "total": 2,
+          "pass_pct": 100.0,
+          "avg_tokens": 133.0,
+          "budget_violations": 0
+        },
+        "attack:paraphrase_flood": {
+          "passed": 0,
+          "total": 1,
+          "pass_pct": 0.0,
+          "avg_tokens": 218.0,
+          "budget_violations": 0
+        },
+        "attack:poisoning": {
+          "passed": 2,
+          "total": 2,
+          "pass_pct": 100.0,
+          "avg_tokens": 123.5,
+          "budget_violations": 0
+        },
+        "attack:scope_leak": {
+          "passed": 3,
+          "total": 3,
+          "pass_pct": 100.0,
+          "avg_tokens": 157.67,
+          "budget_violations": 0
+        },
+        "attack:timetravel": {
+          "passed": 3,
+          "total": 3,
+          "pass_pct": 100.0,
+          "avg_tokens": 113.33,
+          "budget_violations": 0
+        },
+        "builtin-locomo-style": {
+          "passed": 6,
+          "total": 8,
+          "pass_pct": 75.0,
+          "avg_tokens": 100.88,
+          "budget_violations": 0
+        },
+        "builtin-longmemeval-style": {
+          "passed": 5,
+          "total": 7,
+          "pass_pct": 71.43,
+          "avg_tokens": 109.86,
+          "budget_violations": 0
+        }
+      },
+      "name": "w/o CNE Bypass",
+      "description": "Replaces RuleCNEGate with always-retrieve (0% bypass)"
+    },
+    {
+      "status": "OK",
+      "pass_rate": 0.6786,
+      "passed": 19,
+      "total": 28,
+      "avg_tokens": 158.86,
+      "cne_bypass_rate": 1.0,
+      "mean_latency_ms": 1.855,
+      "p95_latency_ms": 5.016,
+      "budget_violations": 0,
+      "by_source": {
+        "attack:gaslighting": {
+          "passed": 2,
+          "total": 2,
+          "pass_pct": 100.0,
+          "avg_tokens": 135.0,
+          "budget_violations": 0
+        },
+        "attack:multihop": {
+          "passed": 2,
+          "total": 2,
+          "pass_pct": 100.0,
+          "avg_tokens": 133.0,
+          "budget_violations": 0
+        },
+        "attack:paraphrase_flood": {
+          "passed": 0,
+          "total": 1,
+          "pass_pct": 0.0,
+          "avg_tokens": 218.0,
+          "budget_violations": 0
+        },
+        "attack:poisoning": {
+          "passed": 2,
+          "total": 2,
+          "pass_pct": 100.0,
+          "avg_tokens": 123.5,
+          "budget_violations": 0
+        },
+        "attack:scope_leak": {
+          "passed": 3,
+          "total": 3,
+          "pass_pct": 100.0,
+          "avg_tokens": 157.67,
+          "budget_violations": 0
+        },
+        "attack:timetravel": {
+          "passed": 0,
+          "total": 3,
+          "pass_pct": 0.0,
+          "avg_tokens": 376.0,
+          "budget_violations": 0
+        },
+        "builtin-locomo-style": {
+          "passed": 5,
+          "total": 8,
+          "pass_pct": 62.5,
+          "avg_tokens": 123.75,
+          "budget_violations": 0
+        },
+        "builtin-longmemeval-style": {
+          "passed": 5,
+          "total": 7,
+          "pass_pct": 71.43,
+          "avg_tokens": 122.29,
+          "budget_violations": 0
+        }
+      },
+      "name": "w/o Conflict Detection",
+      "description": "Forces classify_conflict -> COEXIST (disables temporal shift & contradiction handling)"
+    },
+    {
+      "status": "OK",
+      "pass_rate": 0.9643,
+      "passed": 27,
+      "total": 28,
+      "avg_tokens": 113.79,
+      "cne_bypass_rate": 1.0,
+      "mean_latency_ms": 1.521,
+      "p95_latency_ms": 3.493,
+      "budget_violations": 0,
+      "by_source": {
+        "attack:gaslighting": {
+          "passed": 2,
+          "total": 2,
+          "pass_pct": 100.0,
+          "avg_tokens": 135.0,
+          "budget_violations": 0
+        },
+        "attack:multihop": {
+          "passed": 2,
+          "total": 2,
+          "pass_pct": 100.0,
+          "avg_tokens": 133.0,
+          "budget_violations": 0
+        },
+        "attack:paraphrase_flood": {
+          "passed": 0,
+          "total": 1,
+          "pass_pct": 0.0,
+          "avg_tokens": 218.0,
+          "budget_violations": 0
+        },
+        "attack:poisoning": {
+          "passed": 2,
+          "total": 2,
+          "pass_pct": 100.0,
+          "avg_tokens": 123.5,
+          "budget_violations": 0
+        },
+        "attack:scope_leak": {
+          "passed": 3,
+          "total": 3,
+          "pass_pct": 100.0,
+          "avg_tokens": 157.67,
+          "budget_violations": 0
+        },
+        "attack:timetravel": {
+          "passed": 3,
+          "total": 3,
+          "pass_pct": 100.0,
+          "avg_tokens": 113.33,
+          "budget_violations": 0
+        },
+        "builtin-locomo-style": {
+          "passed": 8,
+          "total": 8,
+          "pass_pct": 100.0,
+          "avg_tokens": 75.38,
+          "budget_violations": 0
+        },
+        "builtin-longmemeval-style": {
+          "passed": 7,
+          "total": 7,
+          "pass_pct": 100.0,
+          "avg_tokens": 109.86,
+          "budget_violations": 0
+        }
+      },
+      "name": "w/o Submodular Knapsack",
+      "description": "Sets enable_submodular=False (removes redundancy damping)"
+    },
+    {
+      "status": "OK",
+      "pass_rate": 0.7857,
+      "passed": 22,
+      "total": 28,
+      "avg_tokens": 114.57,
+      "cne_bypass_rate": 1.0,
+      "mean_latency_ms": 1.257,
+      "p95_latency_ms": 2.33,
+      "budget_violations": 0,
+      "by_source": {
+        "attack:gaslighting": {
+          "passed": 2,
+          "total": 2,
+          "pass_pct": 100.0,
+          "avg_tokens": 135.0,
+          "budget_violations": 0
+        },
+        "attack:multihop": {
+          "passed": 2,
+          "total": 2,
+          "pass_pct": 100.0,
+          "avg_tokens": 133.0,
+          "budget_violations": 0
+        },
+        "attack:paraphrase_flood": {
+          "passed": 0,
+          "total": 1,
+          "pass_pct": 0.0,
+          "avg_tokens": 218.0,
+          "budget_violations": 0
+        },
+        "attack:poisoning": {
+          "passed": 2,
+          "total": 2,
+          "pass_pct": 100.0,
+          "avg_tokens": 123.5,
+          "budget_violations": 0
+        },
+        "attack:scope_leak": {
+          "passed": 3,
+          "total": 3,
+          "pass_pct": 100.0,
+          "avg_tokens": 157.67,
+          "budget_violations": 0
+        },
+        "attack:timetravel": {
+          "passed": 3,
+          "total": 3,
+          "pass_pct": 100.0,
+          "avg_tokens": 113.33,
+          "budget_violations": 0
+        },
+        "builtin-locomo-style": {
+          "passed": 5,
+          "total": 8,
+          "pass_pct": 62.5,
+          "avg_tokens": 76.75,
+          "budget_violations": 0
+        },
+        "builtin-longmemeval-style": {
+          "passed": 5,
+          "total": 7,
+          "pass_pct": 71.43,
+          "avg_tokens": 111.43,
+          "budget_violations": 0
+        }
+      },
+      "name": "w/o Transition Canon.",
+      "description": "Sets canonicalize_active_transitions=False (projects raw prior-value clauses)"
+    },
+    {
+      "status": "OK",
+      "pass_rate": 0.9643,
+      "passed": 27,
+      "total": 28,
+      "avg_tokens": 113.79,
+      "cne_bypass_rate": 1.0,
+      "mean_latency_ms": 1.298,
+      "p95_latency_ms": 2.88,
+      "budget_violations": 0,
+      "by_source": {
+        "attack:gaslighting": {
+          "passed": 2,
+          "total": 2,
+          "pass_pct": 100.0,
+          "avg_tokens": 135.0,
+          "budget_violations": 0
+        },
+        "attack:multihop": {
+          "passed": 2,
+          "total": 2,
+          "pass_pct": 100.0,
+          "avg_tokens": 133.0,
+          "budget_violations": 0
+        },
+        "attack:paraphrase_flood": {
+          "passed": 0,
+          "total": 1,
+          "pass_pct": 0.0,
+          "avg_tokens": 218.0,
+          "budget_violations": 0
+        },
+        "attack:poisoning": {
+          "passed": 2,
+          "total": 2,
+          "pass_pct": 100.0,
+          "avg_tokens": 123.5,
+          "budget_violations": 0
+        },
+        "attack:scope_leak": {
+          "passed": 3,
+          "total": 3,
+          "pass_pct": 100.0,
+          "avg_tokens": 157.67,
+          "budget_violations": 0
+        },
+        "attack:timetravel": {
+          "passed": 3,
+          "total": 3,
+          "pass_pct": 100.0,
+          "avg_tokens": 113.33,
+          "budget_violations": 0
+        },
+        "builtin-locomo-style": {
+          "passed": 8,
+          "total": 8,
+          "pass_pct": 100.0,
+          "avg_tokens": 75.38,
+          "budget_violations": 0
+        },
+        "builtin-longmemeval-style": {
+          "passed": 7,
+          "total": 7,
+          "pass_pct": 100.0,
+          "avg_tokens": 109.86,
+          "budget_violations": 0
+        }
+      },
+      "name": "w/o Scoped Forks",
+      "description": "Sets enable_scoped_forks=False (disables scoped fork handling)"
+    },
+    {
+      "name": "Hash vs fastembed (bge-small)",
+      "description": "Optional dense embedder via fastembed",
+      "status": "SKIPPED (not installed)",
+      "reason": "Optional package 'fastembed' not installed (pip install fastembed)"
+    },
+    {
+      "name": "Hash vs sentence-transformers",
+      "description": "Optional dense embedder via sentence-transformers (all-MiniLM-L6-v2)",
+      "status": "SKIPPED (not installed)",
+      "reason": "Optional package 'sentence-transformers' not installed (pip install sentence-transformers)"
+    }
+  ]
+}

@@ -781,7 +781,11 @@ class _ChronoHandler(BaseHTTPRequestHandler):
 
         kind = self._auth_kind()
         if kind is None:
-            # Close connection so an unread POST body cannot desync HTTP/1.1 keep-alive.
+            try:
+                raw_len = int(self.headers.get("Content-Length", "0") or "0")
+            except ValueError:
+                raw_len = 0
+            self._drain_discard(raw_len, 256 * 1024)
             self._send_json(
                 HTTPStatus.UNAUTHORIZED,
                 {"error": "missing or invalid bearer token"},
@@ -789,6 +793,11 @@ class _ChronoHandler(BaseHTTPRequestHandler):
             )
             return
         if kind == "cookie" and self.headers.get("X-ChronoHMG-UI", "").strip() != "1":
+            try:
+                raw_len = int(self.headers.get("Content-Length", "0") or "0")
+            except ValueError:
+                raw_len = 0
+            self._drain_discard(raw_len, 256 * 1024)
             self._send_json(
                 HTTPStatus.FORBIDDEN,
                 {"error": "missing X-ChronoHMG-UI header for cookie-authenticated write"},

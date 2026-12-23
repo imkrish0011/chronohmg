@@ -4,6 +4,19 @@ All notable changes to **`chronohmg`** are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- **Active transition canonicalization (`encoding.py`, `config.py`, `mos.py`)**: Added grammar-driven `canonicalize_active_transition()` gated by `ChronoConfig.canonicalize_active_transitions` (default `True`) so superseding memories project current-state clauses during prompt serialization while keeping verbatim raw text stored in SQLite for provenance and auditing. Fixed all 5 stale-value failures on ChronoArena `builtin-locomo-style` and `builtin-longmemeval-style` slices (`82.1%` → **`96.4%`**, `27/28`; `100.0%` on both builtin suites).
+- **Ablation & embedder comparison (`benchmarks/ablation.py`)**: Single-command ablation toggling off Beta confidence, CNE bypass, conflict detection, submodular knapsack, active transition canonicalization, and scoped forks one at a time, plus honest auto-detection (`SKIPPED (not installed)` when absent) for `fastembed` and `sentence-transformers`. Generates `reports/ablation_report.md` and `reports/ablation_results.json`.
+- **Real public benchmark wrapper (`benchmarks/run_real_benchmarks.py`)**: Environment checker (`--check`) and runner wrapping `chronoarena` for official downloaded LoCoMo/LongMemEval corpora, optional rivals (`mem0ai`, `graphiti-core`/`zep-python`), dense embedders, and OpenAI-compatible LLM judging with zero fabricated scores.
+- **Messy coding-session constraint evaluation (`benchmarks/eval_constraints.py`, `tests/fixtures/constraint_holdout_messy.json`)**: Adds 36 honestly labeled synthetic messy utterances (typos, Hinglish code-switching, debugging turns, narrative traps) plus optional `--real-dir <path>` scanning for anonymized `.jsonl` coding-agent transcripts, reporting Precision, Recall, FPR, F1, and exact FP/FN failure modes (`reports/constraint_eval_report.md`).
+- **Interactive Time-Travel & Rollback Diff view in `/ui` (`web_ui.py`)**: Added the **Time-Travel** view (keyboard shortcut `6`) with a logical-clock `τ` slider (`GET /v1/timetravel`), clickable event ticks, **Load Demo Scenario** button, two-column **Purged (tainted)** vs. **Restored (prior truth)** dry-run diff + **Confirm Rollback** (`POST /v1/rollback`), and clickable **Provenance & Conflict Chain** inspector (`GET /v1/blame/<id>`).
+
+### Fixed
+- **HTTP `401`/`403` socket reset race (`daemon/http_server.py`)**: Drain bounded unread `POST` bodies before closing connections on unauthorized/forbidden responses so clients receive clean HTTP status codes instead of `ConnectionResetError`.
+- **Control Center documentation & UI polish**: Updated `README.md`, `docs/README.md`, `docs/06_testing_and_benchmarks.md`, and `docs/08_chronoarena.md` with measured results and honest scope notes; updated sidebar shortcut hint to `1–6`.
+
 ## [0.7.0] - 2026-12-22
 
 ### Added
