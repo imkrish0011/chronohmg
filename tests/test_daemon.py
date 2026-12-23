@@ -5,10 +5,10 @@ from __future__ import annotations
 import http.client
 import io
 import json
-from pathlib import Path
 import threading
 import urllib.error
 import urllib.request
+from pathlib import Path
 
 import pytest
 
@@ -74,7 +74,7 @@ def test_http_daemon_full_lifecycle_and_security():
         )
         assert code == 200 and fb_prom["state"] == "active"
 
-        code, ing2 = _http_req(
+        code, _ing2 = _http_req(
             f"{base}/v1/ingest",
             method="POST",
             body={"text": "Database is SQLite WAL.", "turn_id": "t2", "scope": "repo:beta"},
@@ -124,7 +124,7 @@ def test_http_daemon_full_lifecycle_and_security():
         assert code == 400 and sec["error"] == "secret_blocked" and fake_key not in json.dumps(sec)
 
         # Oversized body rejected cleanly with 413
-        code, big = _http_req(
+        code, _big = _http_req(
             f"{base}/v1/ingest",
             method="POST",
             body={"text": "x" * 3000},
@@ -313,7 +313,7 @@ def test_http_edge_cases_non_ascii_auth_keepalive_chunked_and_nan():
         code, tt_nan = _http_req(f"{cfg.base_url}/v1/timetravel?tau=nan", token="tok-edge")
         assert code == 400 and "finite" in tt_nan["error"]
 
-        code, rec_bool = _http_req(
+        code, _rec_bool = _http_req(
             f"{cfg.base_url}/v1/recall",
             method="POST",
             body={"query": "cache?", "budget": True},

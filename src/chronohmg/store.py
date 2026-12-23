@@ -2,16 +2,17 @@
 
 from __future__ import annotations
 
-from contextlib import contextmanager
-from datetime import datetime, timezone
 import hashlib
 import json
 import os
-from pathlib import Path
 import re
 import sqlite3
 import threading
-from typing import Any, Iterable, Iterator
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
 
 from .encoding import pack_vector, unpack_vector
 from .models import Edge, EdgeType, EmbedderMismatchError, EvidenceRecord, LifecycleState, MemoryNode, SourceTier

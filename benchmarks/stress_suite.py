@@ -13,12 +13,12 @@ from __future__ import annotations
 
 import json
 import math
-from pathlib import Path
 import random
 import statistics
 import sys
 import tempfile
 import time
+from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
@@ -239,9 +239,9 @@ def suite_1_comparative_honest(n_users: int = 30, budget: int = 640) -> dict[str
                     sc_st["scope_tot"] += 1
 
             for bname, fn in [
-                ("flat_rag", lambda: flat.query(qtxt, qscope, t, budget)),
-                ("recency_rag", lambda: rec.query(qtxt, qscope, t, budget)),
-                ("naive_ow", lambda: now.query(qtxt, qscope, budget)),
+                ("flat_rag", lambda _q=qtxt, _s=qscope, _t=t, _b=budget: flat.query(_q, _s, _t, _b)),
+                ("recency_rag", lambda _q=qtxt, _s=qscope, _t=t, _b=budget: rec.query(_q, _s, _t, _b)),
+                ("naive_ow", lambda _q=qtxt, _s=qscope, _b=budget: now.query(_q, _s, _b)),
             ]:
                 t0 = time.perf_counter()
                 btxt, btok = fn()

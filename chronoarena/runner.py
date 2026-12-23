@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-from collections import defaultdict
-from datetime import datetime, timezone
 import math
-from typing import Any, Sequence
+from collections import defaultdict
+from collections.abc import Sequence
+from datetime import datetime, timezone
+from typing import Any
 
-from .interfaces import EngineResponse, MemoryEngine, Query, Scenario
+from .interfaces import EngineResponse, MemoryEngine, Scenario
 from .llm_judge import score_response
 
 

@@ -9,9 +9,9 @@ import re
 import struct
 import unicodedata
 
-_SUMPROD = getattr(math, "sumprod", None)
-
 from .models import CORE_CATEGORIES
+
+_SUMPROD = getattr(math, "sumprod", None)
 
 SCOPE_RE = re.compile(
     r"^(global|personal|work|college|repo:[a-z0-9._-]+(:[a-z0-9._-]+)?|[a-z0-9_-]+:[a-z0-9._-]+)$"

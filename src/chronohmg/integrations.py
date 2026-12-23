@@ -7,9 +7,9 @@ and a sync/async ``@remember_turns`` decorator.
 
 from __future__ import annotations
 
+import inspect
 from collections.abc import AsyncIterator, Callable, Iterator
 from functools import wraps
-import inspect
 from typing import Any, TypeVar
 
 from .client import ChronoMemory

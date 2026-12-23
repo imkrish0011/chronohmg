@@ -4,13 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import json
-from pathlib import Path
 import re
 import sqlite3
 import threading
-import time
-from typing import Any
 import urllib.request
+from pathlib import Path
+from typing import Any
 
 import pytest
 

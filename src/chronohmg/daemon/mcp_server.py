@@ -8,16 +8,16 @@ so dashboard metrics update live) and **embedded SQLite WAL mode**.
 
 from __future__ import annotations
 
-from dataclasses import asdict
 import json
 import logging
 import math
 import sys
 import time
-from typing import Any, TextIO
 import urllib.error
 import urllib.parse
 import urllib.request
+from dataclasses import asdict
+from typing import Any, TextIO
 
 from .. import __version__
 from ..models import ChronoHMGError, SecretDetectedError

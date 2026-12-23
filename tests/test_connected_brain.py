@@ -9,11 +9,9 @@ compaction verification. All filesystem operations stay strictly inside ``tmp_pa
 
 from __future__ import annotations
 
-from concurrent.futures import ThreadPoolExecutor
 import io
 import json
 import os
-from pathlib import Path
 import re
 import socket
 import subprocess
@@ -22,6 +20,8 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 import pytest
 

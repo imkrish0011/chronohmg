@@ -10,7 +10,6 @@ import pytest
 
 from chronohmg import (
     AsyncChronoMemory,
-    ChronoHMGError,
     ChronoMemory,
     MemoryHit,
     SecretDetectedError,

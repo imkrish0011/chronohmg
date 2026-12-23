@@ -1,6 +1,5 @@
 """Tests for normalization, deterministic IDs, binary vector packing, and secret redaction."""
 
-import math
 import pytest
 
 from chronohmg import MemoryOS, SecretDetectedError

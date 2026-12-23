@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import argparse
 import importlib.util
-from pathlib import Path
 import sys
-from typing import Any, Sequence
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Any
 
 if importlib.util.find_spec("chronohmg") is None:
     _local_src = Path(__file__).resolve().parent.parent / "src"

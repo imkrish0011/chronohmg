@@ -1,6 +1,7 @@
 """Tests verifying Theorem 10.11 exact taint isolation, predecessor restoration, and zero clean collateral."""
 
 import math
+
 from chronohmg import CandidateDraft, LifecycleState, MemoryOS, SourceTier
 
 

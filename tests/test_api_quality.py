@@ -5,11 +5,11 @@ from __future__ import annotations
 import ast
 import io
 import json
-from pathlib import Path
 import tomllib
 import urllib.error
-from unittest.mock import patch
 import xml.etree.ElementTree as ET
+from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 

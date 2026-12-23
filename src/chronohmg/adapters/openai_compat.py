@@ -63,7 +63,10 @@ class OpenAICompatClient:
             try:
                 with urllib.request.urlopen(req, timeout=self.timeout) as resp:
                     raw = resp.read().decode("utf-8")
-                    return dict(json.loads(raw))
+                    parsed = json.loads(raw)
+                    if not isinstance(parsed, dict):
+                        raise ChronoHMGError(f"LLM endpoint returned non-object JSON on {path}")
+                    return parsed
             except urllib.error.HTTPError as exc:
                 last_exc = exc
                 if exc.code in _RETRYABLE_STATUSES and attempt < self.max_retries:

@@ -1,6 +1,7 @@
 """Tests for SQLite persistence, model-mismatch safety gate, Thm. 10.10 compaction, and hash chain tamper detection."""
 
 from pathlib import Path
+
 import pytest
 
 from chronohmg import CandidateDraft, EmbedderMismatchError, LifecycleState, MemoryOS, SourceTier

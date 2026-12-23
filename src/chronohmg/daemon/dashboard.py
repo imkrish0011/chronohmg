@@ -6,9 +6,9 @@ import json
 import re
 import sys
 import time
-from typing import Any
 import urllib.error
 import urllib.request
+from typing import Any
 
 from .. import __version__
 from ..mos import MemoryOS
@@ -133,7 +133,10 @@ def _fetch_http_stats(url: str, auth_token: str | None = None) -> dict[str, Any]
         headers["Authorization"] = f"Bearer {auth_token}"
     req = urllib.request.Request(f"{url.rstrip('/')}/v1/stats", headers=headers, method="GET")
     with urllib.request.urlopen(req, timeout=3.0) as resp:
-        return dict(json.loads(resp.read().decode("utf-8")))
+        parsed = json.loads(resp.read().decode("utf-8"))
+        if not isinstance(parsed, dict):
+            return {}
+        return parsed
 
 
 def run_dashboard(

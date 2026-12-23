@@ -1,7 +1,8 @@
 """11 deterministic mathematical checks matching paper verify_math.py + exact Table 11 5-turn walkthrough."""
 
 import math
-from chronohmg import ChronoConfig, EdgeType, LifecycleState, MemoryOS, SourceTier
+
+from chronohmg import ChronoConfig, LifecycleState, MemoryOS
 from chronohmg.encoding import cosine_unit, l2_normalize
 from chronohmg.math_ops import (
     age_penalty,

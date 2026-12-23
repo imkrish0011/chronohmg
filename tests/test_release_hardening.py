@@ -7,10 +7,10 @@ import http.client
 import io
 import json
 import os
-from pathlib import Path
 import threading
 import time
 import urllib.parse
+from pathlib import Path
 
 import pytest
 

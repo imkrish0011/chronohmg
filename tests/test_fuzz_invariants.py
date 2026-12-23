@@ -1,6 +1,7 @@
 """Deterministic seeded fuzz/property tests verifying all 9 core invariants & boundary cases."""
 
 import random
+
 import pytest
 
 from chronohmg import CandidateDraft, LifecycleState, MemoryOS, SourceTier

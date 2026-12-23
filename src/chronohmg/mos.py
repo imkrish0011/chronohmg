@@ -2,16 +2,14 @@
 
 from __future__ import annotations
 
-from collections import deque
-from datetime import datetime, timezone
 import html
 import logging
-from pathlib import Path
 import threading
 import time
+from collections import deque
+from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any
-
-logger = logging.getLogger(__name__)
 
 from .config import ChronoConfig
 from .conflicts import classify_conflict, scopes_compatible
@@ -63,6 +61,8 @@ from .protocols import CNEGate, ConflictJudge, Embedder, Extractor, TokenCounter
 from .redact import scan_and_redact
 from .store import HMGStore
 from .tokenizer import HeuristicTokenCounter
+
+logger = logging.getLogger(__name__)
 
 
 def _utc_now_iso() -> str:

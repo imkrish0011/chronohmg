@@ -3,18 +3,18 @@
 from __future__ import annotations
 
 import argparse
-from dataclasses import asdict
 import json
 import os
-from pathlib import Path
 import signal
 import sys
 import threading
-from typing import Any
 import urllib.error
 import urllib.parse
 import urllib.request
 import webbrowser
+from dataclasses import asdict
+from pathlib import Path
+from typing import Any
 
 from .. import __version__
 from ..config import ChronoConfig

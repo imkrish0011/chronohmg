@@ -4,17 +4,15 @@ from __future__ import annotations
 
 import json
 import os
-from pathlib import Path
 import sqlite3
 import subprocess
 import time
+from pathlib import Path
 
 import pytest
 
 from chronohmg import MemoryOS
 from chronohmg.daemon.clients import connect_clients
-from chronohmg.daemon.hooks import handle_session_start, handle_stop
-from chronohmg.daemon.tracker import AgentActivityTracker
 
 
 def _init_git_repo(repo: Path) -> Path:
@@ -89,7 +87,7 @@ def test_claude_stop_failure_mid_turn_auto_handoff_to_second_agent(tmp_path: Pat
     transcript = tmp_path / "claude_sess.jsonl"
     _write_claude_transcript_mid_turn(transcript, repo)
     db_path = tmp_path / "brain.db"
-    dead_url = "http://127.0.0.1:9"  # offline daemon -> embedded SQLite fallback
+    # offline daemon -> embedded SQLite fallback
 
     payload = {
         "session_id": "sess-001",

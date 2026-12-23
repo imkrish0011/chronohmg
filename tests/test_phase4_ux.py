@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import http.client
 import json
-from pathlib import Path
 import re
 import subprocess
 import threading
+from pathlib import Path
 
 import pytest
 

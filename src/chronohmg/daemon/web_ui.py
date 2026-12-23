@@ -45,21 +45,22 @@ _TEMPLATE = r"""<!DOCTYPE html>
 <style>
   :root,
   [data-theme="dark"] {
-    --bg: #0A0A0B;
-    --bg-sidebar: #0F0F11;
-    --surface: #141416;
-    --surface-hover: #1B1B1E;
-    --surface-elevated: #1C1C20;
-    --surface-input: #0D0D0F;
-    --border: rgba(255, 255, 255, 0.08);
+    --bg: #080809;
+    --bg-sidebar: #0D0D0F;
+    --surface: #121215;
+    --surface-hover: #19191D;
+    --surface-elevated: #18181C;
+    --surface-input: #0B0B0D;
+    --border: rgba(255, 255, 255, 0.075);
     --border-strong: rgba(255, 255, 255, 0.14);
-    --ink: #F2F0EC;
-    --ink-soft: #C4C0B8;
-    --ink-muted: #8B8780;
+    --grid-dot: rgba(255, 255, 255, 0.065);
+    --ink: #F4F2EE;
+    --ink-soft: #C8C4BC;
+    --ink-muted: #8E8A82;
     --ink-subtle: #66635D;
     --accent: #FF5D1F;
-    --accent-soft: rgba(255, 93, 31, 0.14);
-    --accent-border: rgba(255, 93, 31, 0.35);
+    --accent-soft: rgba(255, 93, 31, 0.13);
+    --accent-border: rgba(255, 93, 31, 0.36);
     --accent-ink: #0B0B0B;
     --ok: #34D399;
     --ok-soft: rgba(52, 211, 153, 0.12);
@@ -70,8 +71,8 @@ _TEMPLATE = r"""<!DOCTYPE html>
     --offline: #8A8A92;
     --offline-soft: rgba(138, 138, 146, 0.16);
     --offline-line: rgba(138, 138, 146, 0.42);
-    --shadow-pop: 0 22px 54px -18px rgba(0, 0, 0, 0.78), 0 0 0 1px rgba(255, 255, 255, 0.09);
-    --shadow-card: 0 1px 0 rgba(255, 255, 255, 0.03) inset;
+    --shadow-pop: 0 24px 60px -18px rgba(0, 0, 0, 0.85), 0 0 0 1px rgba(255, 255, 255, 0.09);
+    --shadow-card: 0 1px 0 rgba(255, 255, 255, 0.04) inset, 0 8px 24px -18px rgba(0, 0, 0, 0.55);
     color-scheme: dark;
   }
 
@@ -84,6 +85,7 @@ _TEMPLATE = r"""<!DOCTYPE html>
     --surface-input: #F4F2EE;
     --border: rgba(17, 17, 17, 0.09);
     --border-strong: rgba(17, 17, 17, 0.16);
+    --grid-dot: rgba(17, 17, 17, 0.07);
     --ink: #141413;
     --ink-soft: #3D3B37;
     --ink-muted: #67635C;
@@ -102,7 +104,7 @@ _TEMPLATE = r"""<!DOCTYPE html>
     --offline-soft: rgba(120, 117, 110, 0.14);
     --offline-line: rgba(105, 102, 95, 0.36);
     --shadow-pop: 0 18px 46px -18px rgba(17, 17, 17, 0.22), 0 0 0 1px rgba(17, 17, 17, 0.08);
-    --shadow-card: 0 1px 2px rgba(17, 17, 17, 0.04);
+    --shadow-card: 0 1px 3px rgba(17, 17, 17, 0.04);
     color-scheme: light;
   }
 
@@ -207,11 +209,11 @@ _TEMPLATE = r"""<!DOCTYPE html>
   }
 
   .brand-mark {
-    width: 26px;
-    height: 26px;
-    border-radius: 7px;
-    background: var(--surface-elevated);
-    border: 1px solid var(--border-strong);
+    width: 28px;
+    height: 28px;
+    border-radius: 8px;
+    background: linear-gradient(145deg, var(--accent-soft), var(--surface-elevated));
+    border: 1px solid var(--accent-border);
     display: grid;
     place-items: center;
     font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -224,17 +226,14 @@ _TEMPLATE = r"""<!DOCTYPE html>
   .brand-name {
     font-size: 14.5px;
     font-weight: 600;
-    letter-spacing: -0.02em;
+    letter-spacing: -0.025em;
     color: var(--ink);
   }
 
   .version-tag {
     font-size: 10.5px;
-    padding: 2px 7px;
-    border-radius: 999px;
-    background: var(--surface-elevated);
-    border: 1px solid var(--border);
-    color: var(--ink-muted);
+    color: var(--ink-subtle);
+    letter-spacing: 0.01em;
   }
 
   /* Search / Command Palette Trigger */
@@ -751,15 +750,15 @@ _TEMPLATE = r"""<!DOCTYPE html>
   /* Content Container */
   .content {
     width: 100%;
-    max-width: 1080px;
+    max-width: 1180px;
     margin: 0 auto;
-    padding: 28px 32px 64px;
+    padding: 22px 32px 64px;
     display: flex;
     flex-direction: column;
-    gap: 24px;
+    gap: 18px;
   }
 
-  .view { display: none; flex-direction: column; gap: 22px; }
+  .view { display: none; flex-direction: column; gap: 18px; }
   .view.active { display: flex; }
 
   /* Auth & Toast Banners */
@@ -768,24 +767,280 @@ _TEMPLATE = r"""<!DOCTYPE html>
     align-items: center;
     justify-content: space-between;
     flex-wrap: wrap;
-    gap: 10px;
-    padding: 10px 14px;
-    border-radius: 10px;
+    gap: 12px;
+    padding: 12px 16px;
+    border-radius: 12px;
     font-size: 12.5px;
     border: 1px solid var(--border-strong);
     background: var(--surface);
+    box-shadow: var(--shadow-card);
   }
 
   .banner.show { display: flex; }
   .banner.ok { border-color: rgba(52, 211, 153, 0.35); background: var(--ok-soft); color: var(--ok); }
   .banner.err { border-color: rgba(248, 113, 113, 0.38); background: var(--bad-soft); color: var(--bad); }
 
+  .auth-panel {
+    border-color: var(--accent-border);
+    background: linear-gradient(90deg, var(--accent-soft), var(--surface) 48%);
+  }
+
+  .auth-copy {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+  }
+
+  .auth-icon-box {
+    width: 34px;
+    height: 34px;
+    border-radius: 9px;
+    border: 1px solid var(--accent-border);
+    background: var(--surface-elevated);
+    color: var(--accent);
+    display: grid;
+    place-items: center;
+    flex-shrink: 0;
+  }
+
+  .auth-title {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--ink);
+    line-height: 1.3;
+  }
+
+  .auth-sub {
+    font-size: 11.5px;
+    color: var(--ink-muted);
+    margin-top: 2px;
+  }
+
+  .auth-input-group {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .input-with-eye {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+  }
+
+  .eye-btn {
+    position: absolute;
+    right: 6px;
+    border: 0;
+    background: transparent;
+    color: var(--ink-subtle);
+    padding: 4px;
+    display: grid;
+    place-items: center;
+    border-radius: 6px;
+  }
+
+  .eye-btn:hover { color: var(--ink); background: var(--surface-hover); }
+
+  /* Sidebar empty state & keyboard hints */
+  .agents-empty-card {
+    padding: 12px;
+    border-radius: 10px;
+    border: 1px dashed var(--border-strong);
+    background: var(--surface-input);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .agents-empty-text {
+    font-size: 11.5px;
+    color: var(--ink-muted);
+    line-height: 1.45;
+  }
+
+  .shortcut-hint-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 10.5px;
+    color: var(--ink-subtle);
+    padding: 0 6px;
+  }
+
+  /* Composition Bar & Runtime Summary */
+  .composition-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 16px 20px;
+    box-shadow: var(--shadow-card);
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .composition-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+
+  .composition-track {
+    height: 8px;
+    border-radius: 999px;
+    background: var(--surface-input);
+    border: 1px solid var(--border);
+    overflow: hidden;
+    display: flex;
+    gap: 2px;
+    padding: 1px;
+  }
+
+  .comp-seg {
+    height: 100%;
+    border-radius: 999px;
+    transition: width 320ms cubic-bezier(0.22, 1, 0.36, 1);
+    min-width: 0;
+  }
+
+  .comp-seg.active { background: var(--ok); }
+  .comp-seg.staged { background: var(--warn); }
+  .comp-seg.archived { background: var(--accent); }
+  .comp-seg.stale { background: var(--offline); }
+
+  .composition-legend {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 16px;
+    font-size: 12px;
+    color: var(--ink-muted);
+  }
+
+  .comp-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+  }
+
+  .comp-swatch {
+    width: 8px;
+    height: 8px;
+    border-radius: 2px;
+    flex-shrink: 0;
+  }
+
+  .comp-val {
+    color: var(--ink);
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .budget-inline {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .budget-track {
+    width: 88px;
+    height: 5px;
+    border-radius: 999px;
+    background: var(--border);
+    overflow: hidden;
+  }
+
+  .budget-fill {
+    height: 100%;
+    width: 0%;
+    border-radius: 999px;
+    background: var(--accent);
+    transition: width 280ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .runtime-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 10px 20px;
+    padding: 12px 18px;
+    border-radius: 12px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    font-size: 11.5px;
+    color: var(--ink-muted);
+  }
+
+  .runtime-items {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px 18px;
+  }
+
+  .runtime-kv {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .runtime-kv strong {
+    color: var(--ink-soft);
+    font-weight: 500;
+  }
+
+  .brain-footer-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 8px;
+    padding-top: 10px;
+    border-top: 1px solid var(--border);
+    font-size: 11.5px;
+    color: var(--ink-subtle);
+  }
+
+  .palette-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 8px 14px;
+    border-top: 1px solid var(--border);
+    font-size: 11px;
+    color: var(--ink-subtle);
+    background: var(--surface-input);
+  }
+
+  .palette-item.kb-active {
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+
+  .relay-step {
+    font-size: 12px;
+    color: var(--ink-muted);
+    font-weight: 500;
+  }
+
+  .relay-step.core {
+    color: var(--accent);
+    font-weight: 600;
+  }
+
   /* Neural Brain Topology Card */
   .brain-card {
     background: var(--surface);
     border: 1px solid var(--border);
     border-radius: 16px;
-    padding: 20px 24px 16px;
+    padding: 18px 22px 14px;
     box-shadow: var(--shadow-card);
   }
 
@@ -817,10 +1072,13 @@ _TEMPLATE = r"""<!DOCTYPE html>
   .brain-stage {
     position: relative;
     width: 100%;
-    min-height: 252px;
+    min-height: 204px;
     display: flex;
     align-items: center;
     justify-content: center;
+    border-radius: 12px;
+    background-image: radial-gradient(var(--grid-dot) 1px, transparent 1px);
+    background-size: 20px 20px;
   }
 
   .brain-svg {
@@ -1739,6 +1997,9 @@ _TEMPLATE = r"""<!DOCTYPE html>
         <span>Brain footprint</span>
         <span class="mono" id="sidebar-footprint">—</span>
       </div>
+      <div class="shortcut-hint-row">
+        <span>Keys: 1–5 views · R sync · / search</span>
+      </div>
       <div class="theme-switch" role="group" aria-label="Theme">
         <button type="button" class="theme-opt active" data-set-theme="dark">Dark</button>
         <button type="button" class="theme-opt" data-set-theme="light">Light</button>
@@ -1773,8 +2034,9 @@ _TEMPLATE = r"""<!DOCTYPE html>
           <span class="dot live" id="live-dot"></span>
           <span id="live-label">Live</span>
         </button>
+        <button type="button" class="btn btn-sm" id="export-btn" title="Download live JSON snapshot">Export</button>
         <button type="button" class="btn btn-sm" id="compact-btn">Optimize Storage</button>
-        <button type="button" class="btn btn-sm btn-ghost" id="refresh-btn">Refresh</button>
+        <button type="button" class="btn btn-sm btn-ghost" id="refresh-btn" title="Refresh (R)">Refresh</button>
       </div>
     </header>
 
@@ -1790,10 +2052,23 @@ _TEMPLATE = r"""<!DOCTYPE html>
 
     <main class="content">
       <!-- Auth Token Bar (shown only if daemon returns 401) -->
-      <div class="banner" id="auth-bar">
-        <span style="color:var(--warn);">Daemon requires an access token. Paste it below (stored for this tab only).</span>
-        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-          <input type="password" class="input mono" id="auth-token-input" placeholder="Bearer token" style="width:210px;padding:6px 10px;">
+      <div class="banner auth-panel" id="auth-bar">
+        <div class="auth-copy">
+          <span class="auth-icon-box" aria-hidden="true">
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="7" width="9" height="6.5" rx="1.6"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/></svg>
+          </span>
+          <div>
+            <div class="auth-title">Unlock local daemon</div>
+            <div class="auth-sub">Paste your <span class="mono">daemon.token</span> to start an HttpOnly, SameSite=Strict session for this browser tab.</div>
+          </div>
+        </div>
+        <div class="auth-input-group">
+          <span class="input-with-eye">
+            <input type="password" class="input mono" id="auth-token-input" placeholder="Paste bearer token" autocomplete="off" style="width:230px;padding:7px 34px 7px 11px;">
+            <button type="button" class="eye-btn" id="auth-eye-btn" aria-label="Show or hide token" title="Show or hide token">
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 8s2.5-4.5 6.5-4.5S14.5 8 14.5 8s-2.5 4.5-6.5 4.5S1.5 8 1.5 8z"/><circle cx="8" cy="8" r="2"/></svg>
+            </button>
+          </span>
           <button type="button" class="btn btn-primary btn-sm" id="auth-save-btn">Connect</button>
         </div>
       </div>
@@ -1867,16 +2142,20 @@ _TEMPLATE = r"""<!DOCTYPE html>
           </div>
           <div class="brain-mobile-nodes" id="brain-mobile-nodes"></div>
           <p class="brain-empty-hint" id="brain-empty-hint" style="display:none;">No coding agents connected yet. Run <span class="mono">python -m chronohmg.daemon.cli connect</span> to link your first tool.</p>
+          <div class="brain-footer-bar">
+            <span>Scope: <span class="mono" id="brain-scope-label" style="color:var(--ink-soft);">repo:chronohmg</span> · <span id="brain-node-count">0 nodes linked</span></span>
+            <span>Protocol: Localhost HTTP + MCP JSON-RPC 2.0</span>
+          </div>
         </article>
 
         <article class="hero-card" id="handoff-card">
           <div class="handoff-bridge">
             <div class="relay-trail">
-              <span class="chip" id="ho-prev-agent">No checkpoint yet</span>
+              <span class="relay-step" id="ho-prev-agent">No checkpoint yet</span>
               <span aria-hidden="true" style="color:var(--ink-subtle);">→</span>
-              <span class="chip accent">ChronoHMG Core</span>
+              <span class="relay-step core">ChronoHMG Core</span>
               <span aria-hidden="true" style="color:var(--ink-subtle);">→</span>
-              <span class="chip">Next agent</span>
+              <span class="relay-step">Next agent</span>
             </div>
             <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
               <span class="chip mono" id="ho-source-badge" style="display:none;"></span>
@@ -1925,7 +2204,10 @@ _TEMPLATE = r"""<!DOCTYPE html>
               <button type="button" class="btn" id="toggle-prompt-btn">Preview Prompt</button>
               <button type="button" class="btn btn-ghost" id="open-save-ho-btn">+ Update Checkpoint</button>
             </div>
-            <span class="mono" style="font-size:11.5px;color:var(--ink-subtle);" id="ho-tokens"></span>
+            <div class="budget-inline">
+              <div class="budget-track" id="ho-budget-track" style="display:none;" aria-hidden="true"><div class="budget-fill" id="ho-budget-fill"></div></div>
+              <span class="mono" style="font-size:11.5px;color:var(--ink-subtle);" id="ho-tokens"></span>
+            </div>
           </div>
 
           <pre class="prompt-preview" id="ho-prompt-preview"></pre>
@@ -1958,6 +2240,29 @@ _TEMPLATE = r"""<!DOCTYPE html>
             <div class="metric-label"><span>Storage used</span></div>
             <div class="metric-val num" id="m-storage">—</div>
             <div class="metric-sub" id="m-storage-sub">SQLite WAL + archive</div>
+          </div>
+        </div>
+
+        <!-- Memory Composition Bar -->
+        <div class="composition-card" aria-label="Memory tier distribution">
+          <div class="composition-head">
+            <div>
+              <h3 class="panel-title">Memory composition</h3>
+              <p class="panel-sub">Distribution across active facts, staged candidates, cold archive, and superseded records.</p>
+            </div>
+            <button type="button" class="btn btn-sm btn-ghost" data-jump="memories">Browse vault →</button>
+          </div>
+          <div class="composition-track" id="comp-track">
+            <div class="comp-seg active" id="comp-seg-active" style="width:0%;"></div>
+            <div class="comp-seg staged" id="comp-seg-staged" style="width:0%;"></div>
+            <div class="comp-seg archived" id="comp-seg-archived" style="width:0%;"></div>
+            <div class="comp-seg stale" id="comp-seg-stale" style="width:0%;"></div>
+          </div>
+          <div class="composition-legend">
+            <span class="comp-item"><span class="comp-swatch" style="background:var(--ok);"></span>Active <span class="comp-val" id="comp-active">0</span></span>
+            <span class="comp-item"><span class="comp-swatch" style="background:var(--warn);"></span>Staged <span class="comp-val" id="comp-staged">0</span></span>
+            <span class="comp-item"><span class="comp-swatch" style="background:var(--accent);"></span>Archived <span class="comp-val" id="comp-archived">0</span></span>
+            <span class="comp-item"><span class="comp-swatch" style="background:var(--offline);"></span>Superseded <span class="comp-val" id="comp-stale">0</span></span>
           </div>
         </div>
 
@@ -2008,6 +2313,18 @@ _TEMPLATE = r"""<!DOCTYPE html>
             </form>
             <div class="output-box" id="qho-out" style="display:none;"></div>
           </div>
+        </div>
+
+        <!-- Runtime Summary Bar -->
+        <div class="runtime-bar" aria-label="Daemon runtime summary">
+          <div class="runtime-items">
+            <span class="runtime-kv">Version <strong class="mono">v__CHRONOHMG_VERSION__</strong></span>
+            <span class="runtime-kv">Recalls <strong class="mono" id="rt-recalls">0</strong></span>
+            <span class="runtime-kv">Ingests <strong class="mono" id="rt-ingests">0</strong></span>
+            <span class="runtime-kv">Compactions <strong class="mono" id="rt-compactions">0</strong></span>
+            <span class="runtime-kv">Stream <strong class="mono" id="rt-stream">Ready</strong></span>
+          </div>
+          <button type="button" class="btn btn-sm btn-ghost" id="copy-endpoint-btn">Copy Endpoint</button>
         </div>
       </section>
 
@@ -2813,7 +3130,13 @@ _TEMPLATE = r"""<!DOCTYPE html>
       : 'No tools connected yet';
 
     if (!list.length) {
-      box.appendChild(el('div', 'storage-mini', 'No tools connected yet'));
+      var card = el('div', 'agents-empty-card');
+      card.appendChild(el('div', 'agents-empty-text', 'No coding tools linked yet. Connect Claude, Codex, or Cursor to share live memory.'));
+      var cta = el('button', 'btn btn-sm', 'Connect agent →');
+      cta.type = 'button';
+      cta.addEventListener('click', function () { setView('connections'); });
+      card.appendChild(cta);
+      box.appendChild(card);
     } else {
       list.forEach(function (agent) {
         var row = el('button', 'agent-row' + (state.agentFilter === agent.id ? ' selected' : ''), '');
@@ -2828,6 +3151,11 @@ _TEMPLATE = r"""<!DOCTYPE html>
       });
     }
 
+    var scopeLbl = document.getElementById('brain-scope-label');
+    if (scopeLbl) scopeLbl.textContent = state.scope;
+    var nodeCnt = document.getElementById('brain-node-count');
+    if (nodeCnt) nodeCnt.textContent = list.length + (list.length === 1 ? ' node linked' : ' nodes linked');
+
     renderBrainGraph(list);
   }
 
@@ -2837,7 +3165,15 @@ _TEMPLATE = r"""<!DOCTYPE html>
     var scp = ho && ho.session_checkpoint;
     state.lastPrompt = (ho && ho.prompt) || '';
     document.getElementById('ho-prompt-preview').textContent = state.lastPrompt || '(No handoff prompt available yet. Run "chronohmg switch <agent>" or save a checkpoint.)';
-    document.getElementById('ho-tokens').textContent = ho && ho.tokens_used ? (ho.tokens_used + ' / ' + (ho.budget || 480) + ' tokens') : '';
+    var usedTok = ho && ho.tokens_used ? Number(ho.tokens_used) : 0;
+    var budgetTok = ho && ho.budget ? Number(ho.budget) : 480;
+    document.getElementById('ho-tokens').textContent = usedTok > 0 ? (usedTok + ' / ' + budgetTok + ' tokens') : '';
+    var bTrack = document.getElementById('ho-budget-track');
+    var bFill = document.getElementById('ho-budget-fill');
+    if (bTrack && bFill) {
+      bTrack.style.display = usedTok > 0 ? 'block' : 'none';
+      bFill.style.width = Math.min(100, Math.round((usedTok / Math.max(1, budgetTok)) * 100)) + '%';
+    }
 
     var srcBadge = document.getElementById('ho-source-badge');
     var details = document.getElementById('ho-details');
@@ -2964,6 +3300,27 @@ _TEMPLATE = r"""<!DOCTYPE html>
     document.getElementById('m-storage').textContent = totalStr;
     document.getElementById('sidebar-footprint').textContent = totalStr;
     document.getElementById('m-storage-sub').textContent = 'DB ' + fmtBytes(fp.db_bytes || 0) + ' · Archive ' + fmtBytes(fp.cold_bytes || 0);
+
+    var stale = (st.l0_by_state && st.l0_by_state.stale) || 0;
+    var compTotal = Math.max(1, active + staged + cold + stale);
+    var elAct = document.getElementById('comp-active');
+    if (elAct) {
+      elAct.textContent = String(active);
+      document.getElementById('comp-staged').textContent = String(staged);
+      document.getElementById('comp-archived').textContent = String(cold);
+      document.getElementById('comp-stale').textContent = String(stale);
+      document.getElementById('comp-seg-active').style.width = ((active / compTotal) * 100).toFixed(1) + '%';
+      document.getElementById('comp-seg-staged').style.width = ((staged / compTotal) * 100).toFixed(1) + '%';
+      document.getElementById('comp-seg-archived').style.width = ((cold / compTotal) * 100).toFixed(1) + '%';
+      document.getElementById('comp-seg-stale').style.width = ((stale / compTotal) * 100).toFixed(1) + '%';
+    }
+    var rtRec = document.getElementById('rt-recalls');
+    if (rtRec) {
+      rtRec.textContent = String(recallCalls);
+      document.getElementById('rt-ingests').textContent = String(Number(c.ingest_calls) || 0);
+      document.getElementById('rt-compactions').textContent = String(Number(c.compactions) || 0);
+      document.getElementById('rt-stream').textContent = state.live ? (state.sseConnected ? 'Connected' : 'Polling') : 'Paused';
+    }
   }
 
   function classifyEvent(ev) {
@@ -3340,6 +3697,28 @@ _TEMPLATE = r"""<!DOCTYPE html>
     state.timer = window.setInterval(poll, 4500);
   }
 
+  function exportSnapshot() {
+    var payload = {
+      exported_at: new Date().toISOString(),
+      scope: state.scope,
+      scopes: state.scopes,
+      stats: state.stats,
+      events_count: state.events.length,
+      recent_events: state.events.slice(0, 50),
+      resume_prompt: state.lastPrompt
+    };
+    var blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement('a');
+    a.href = url;
+    a.download = 'chronohmg-snapshot-' + state.scope.replace(/[^a-z0-9_-]+/gi, '_') + '.json';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    window.setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+    toast('Snapshot JSON exported.', 'ok');
+  }
+
   /* Command Palette (Ctrl/Cmd + K) */
   function getPaletteCommands() {
     var cmds = [
@@ -3349,7 +3728,12 @@ _TEMPLATE = r"""<!DOCTYPE html>
       { title: 'Go to Connections (Connect Agents)', cat: 'Navigation', run: function () { setView('connections'); } },
       { title: 'Go to Workbench', cat: 'Navigation', run: function () { setView('actions'); } },
       { title: 'Copy Resume Prompt', cat: 'Handoff', run: function () { copyText(state.lastPrompt, 'Resume prompt copied.'); } },
+      { title: 'Focus Memory Search', cat: 'Vault', run: function () { setView('memories'); window.setTimeout(function () { document.getElementById('vault-search').focus(); }, 30); } },
+      { title: 'Export Snapshot (JSON)', cat: 'System', run: exportSnapshot },
+      { title: 'Refresh Data Now', cat: 'System', run: poll },
+      { title: 'Copy Current Scope', cat: 'Scope', run: function () { copyText(state.scope, 'Scope copied.'); } },
       { title: 'Optimize Storage (Compact)', cat: 'System', run: runCompact },
+      { title: 'Toggle Live Stream', cat: 'System', run: function () { document.getElementById('live-toggle').click(); } },
       { title: 'Switch to Dark Theme', cat: 'Appearance', run: function () { applyTheme('dark'); } },
       { title: 'Switch to Light Theme', cat: 'Appearance', run: function () { applyTheme('light'); } }
     ];
@@ -3496,8 +3880,20 @@ _TEMPLATE = r"""<!DOCTYPE html>
     document.getElementById('qho-task').scrollIntoView({ behavior: 'smooth', block: 'center' });
   });
 
-  // Auth bar: exchange bearer token for an HttpOnly SameSite=Strict session cookie
-  document.getElementById('auth-save-btn').addEventListener('click', function () {
+  var expBtn = document.getElementById('export-btn');
+  if (expBtn) expBtn.addEventListener('click', exportSnapshot);
+  var cpEpBtn = document.getElementById('copy-endpoint-btn');
+  if (cpEpBtn) cpEpBtn.addEventListener('click', function () { copyText(window.location.origin, 'Daemon endpoint copied.'); });
+
+  // Auth bar: toggle visibility + exchange bearer token for an HttpOnly SameSite=Strict session cookie
+  var eyeBtn = document.getElementById('auth-eye-btn');
+  if (eyeBtn) {
+    eyeBtn.addEventListener('click', function () {
+      var inp = document.getElementById('auth-token-input');
+      inp.type = inp.type === 'password' ? 'text' : 'password';
+    });
+  }
+  function submitAuthToken() {
     var rawToken = document.getElementById('auth-token-input').value.trim();
     if (!rawToken) return;
     fetch('/v1/auth/session', {
@@ -3507,17 +3903,25 @@ _TEMPLATE = r"""<!DOCTYPE html>
       body: JSON.stringify({ token: rawToken })
     }).then(function (resp) {
       if (!resp.ok) {
-        showToast('Invalid access token.', 'bad');
+        toast('Invalid access token.', 'err');
         return;
       }
       state.token = '';
       document.getElementById('auth-token-input').value = '';
       try { sessionStorage.removeItem('chronohmg_auth_token'); } catch (e) {}
       document.getElementById('auth-bar').classList.remove('show');
+      toast('Connected to local daemon.', 'ok');
       poll();
     }).catch(function () {
-      showToast('Could not connect to daemon.', 'bad');
+      toast('Could not connect to daemon.', 'err');
     });
+  }
+  document.getElementById('auth-save-btn').addEventListener('click', submitAuthToken);
+  document.getElementById('auth-token-input').addEventListener('keydown', function (e) {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      submitAuthToken();
+    }
   });
 
   // Save Handoff Form
@@ -3684,12 +4088,26 @@ _TEMPLATE = r"""<!DOCTYPE html>
   });
   document.getElementById('cmd-input').addEventListener('input', function (e) { renderPalette(e.target.value); });
   window.addEventListener('keydown', function (e) {
+    var tag = (e.target && e.target.tagName) ? e.target.tagName.toLowerCase() : '';
+    var inField = (tag === 'input' || tag === 'textarea' || (e.target && e.target.isContentEditable));
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
       e.preventDefault();
       openPalette();
     } else if (e.key === 'Escape') {
       closePalette();
       document.querySelectorAll('.dropdown.open').forEach(function (x) { x.classList.remove('open'); });
+    } else if (!inField && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      var viewMap = { '1': 'overview', '2': 'memories', '3': 'activity', '4': 'connections', '5': 'actions' };
+      if (viewMap[e.key]) {
+        setView(viewMap[e.key]);
+      } else if (e.key.toLowerCase() === 'r') {
+        poll();
+        toast('Refreshed.', 'ok');
+      } else if (e.key === '/') {
+        e.preventDefault();
+        setView('memories');
+        window.setTimeout(function () { document.getElementById('vault-search').focus(); }, 30);
+      }
     }
   });
 

@@ -8,13 +8,13 @@ to ingestion or disk writes, and degrades safely instead of blocking coding tool
 from __future__ import annotations
 
 import json
-from pathlib import Path
 import re
 import subprocess
-from typing import Any
 import urllib.error
 import urllib.parse
 import urllib.request
+from pathlib import Path
+from typing import Any
 
 from ..config import ChronoConfig
 from ..models import SecretDetectedError

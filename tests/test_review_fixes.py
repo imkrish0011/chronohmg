@@ -9,10 +9,10 @@ import ast
 import http.client
 import json
 import os
-from pathlib import Path
 import sqlite3
 import threading
 import time
+from pathlib import Path
 
 import pytest
 
