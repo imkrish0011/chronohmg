@@ -58,10 +58,39 @@ AGENT_SUPPORT_MATRIX: dict[str, dict[str, str]] = {
 }
 
 _CONSTRAINT_RE = re.compile(
-    r"(?i)\b(?:don'?t\s+(?:touch|edit|modify|change|break|delete|remove|push|commit|alter)|"
+    r"(?i)\b(?:"
+    r"don'?t\s+(?:touch|edit|modify|change|break|delete|remove|push|commit|alter)|"
     r"do\s+not\s+(?:touch|edit|modify|change|break|delete|remove|push|commit|alter)|"
-    r"must\s+not\s+(?:touch|edit|modify|change|break|delete)|"
-    r"leave\s+\S+\s+untouched|keep\s+\S+\s+unchanged|constraint:)\b"
+    r"must\s+not\s+(?:touch|edit|modify|change|break|delete|alter)|"
+    r"shouldn'?t\s+(?:touch|edit|modify|change|break|delete|alter|remove)|"
+    r"should\s+not\s+(?:touch|edit|modify|change|break|delete|alter|remove)|"
+    r"leave\s+(?:the\s+)?\S+(?:\s+\S+)?\s+(?:untouched|unchanged|alone|as[- ]is)|"
+    r"keep\s+(?:the\s+)?\S+\s+(?:unchanged|frozen|as[- ]is)|"
+    r"hands?\s+off\b|"
+    r"off[- ]limits\b|"
+    r"stay\s+away\s+from\b|"
+    r"no\s+(?:edits|changes|modifications|updates|commits|touches)\s+(?:to|in|under|on)\b|"
+    r"freezing\s+\S+|"
+    r"code\s+freeze\b|"
+    r"only\s+(?:touch|edit|modify|change)\s+(?:files\s+)?(?:in|under)\b|"
+    r"avoid\s+(?:touching|editing|modifying|changing|altering|mutating|making\s+changes)\b|"
+    r"defer\s+(?:refactoring|changing|editing|modifying|touching|migrating|rewriting)\b|"
+    r"hold\s+off\s+on\s+(?:changing|editing|modifying|touching|refactoring|migrating)\b|"
+    r"constraint:"
+    r")\b"
+)
+_ROOT_CAUSE_RE = re.compile(
+    r"(?i)\b(?:"
+    r"root\s+cause\s*[:\-]|"
+    r"caused\s+by\b|"
+    r"found\s+that\b|"
+    r"traced\s+(?:to|back\s+to)\b|"
+    r"turns\s+out\b|"
+    r"the\s+(?:bug|issue|crash|failure|problem|regression|error)\s+(?:is|was)\s+(?:in|because|caused|due\s+to)\b|"
+    r"fails?\s+because\b|"
+    r"breaks?\s+because\b|"
+    r"due\s+to\s+(?:missing|invalid|stale|null|empty|wrong|incorrect|unhandled|race|duplicate)\b"
+    r")"
 )
 _DECISION_RE = re.compile(
     r"(?i)\b(?:decided\s+to|decision:|we\s+decided|switched\s+to|migrated\s+to|chose\s+to|"
@@ -78,7 +107,9 @@ _ERROR_RE = re.compile(
     r"(?i)\b(?:traceback|exception|error:|syntaxerror|typeerror|valueerror|importerror|"
     r"modulenotfounderror|exit[_ ]code[=:]\s*[1-9]|non-zero|command failed|rate_limit|429)\b"
 )
-_FILE_REF_RE = re.compile(r"\b([A-Za-z0-9_./\\-]+\.(?:py|ts|tsx|js|jsx|go|rs|java|kt|json|toml|ya?ml|md|sql|sh|ps1|css|html))\b")
+_FILE_REF_RE = re.compile(
+    r"\b([A-Za-z0-9_./\\-]+\.(?:py|ts|tsx|js|jsx|go|rs|java|kt|json|toml|ya?ml|md|sql|sh|ps1|css|html))\b"
+)
 
 
 def _utc_now_iso() -> str:
@@ -158,6 +189,7 @@ def _extract_signals_from_text(
     decisions: list[str],
     failing_tests: list[str],
     errors: list[str],
+    root_causes: list[str],
     next_steps: list[str],
     files_edited: list[str],
     repo_root: Path | None,
@@ -189,7 +221,7 @@ def _extract_signals_from_text(
             step_txt = m_next.group(1).strip() or ln
             _append_unique(next_steps, step_txt, limit=5)
 
-        # Constraints & decisions (split sentences inside line so mixed prompts capture everything!)
+        # Constraints, decisions & root-cause findings
         for sent in re.split(r"(?<=[.!?])\s+", ln):
             st = sent.strip()
             if not st or len(st) < 6:
@@ -198,6 +230,8 @@ def _extract_signals_from_text(
                 _append_unique(constraints, st, limit=6)
             if _DECISION_RE.search(st):
                 _append_unique(decisions, st, limit=6)
+            if _ROOT_CAUSE_RE.search(st):
+                _append_unique(root_causes, st, limit=6)
 
         if role in ("assistant", "user") and not is_error:
             for match in _FILE_REF_RE.findall(ln):
@@ -418,6 +452,10 @@ def parse_antigravity_transcript(path: Path) -> dict[str, Any]:
     except OSError:
         return out
     for row in _read_jsonl_tail(path):
+        if not out["cwd"]:
+            raw_cwd = row.get("cwd") or row.get("workspace")
+            if isinstance(raw_cwd, str) and raw_cwd.strip():
+                out["cwd"] = raw_cwd.strip()
         role = str(row.get("role") or row.get("speaker") or row.get("type") or "user").lower()
         if "user" in role:
             norm_role = "user"
@@ -449,10 +487,9 @@ def parse_opencode_db(db_path: Path, *, repo_dir: Path | None = None) -> tuple[d
             "SELECT id, directory, title, time_updated FROM session ORDER BY time_updated DESC LIMIT 20"
         ).fetchall()
         chosen = None
-        target_str = str(repo_dir.resolve()).lower() if repo_dir is not None else ""
         for s in sessions:
-            s_dir = str(s["directory"] or "").lower()
-            if not target_str or (s_dir and (target_str in s_dir or s_dir in target_str)):
+            s_dir = str(s["directory"] or "")
+            if repo_dir is None or _cwd_in_repo(s_dir, repo_dir):
                 chosen = s
                 break
         if chosen is None:
@@ -524,6 +561,7 @@ def _build_checkpoint_from_parsed(
     commands: list[str] = []
     errors: list[str] = []
     failing_tests: list[str] = []
+    root_causes: list[str] = []
     next_steps: list[str] = []
 
     for fp in parsed.get("files", []):
@@ -544,6 +582,7 @@ def _build_checkpoint_from_parsed(
             decisions=decisions,
             failing_tests=failing_tests,
             errors=errors,
+            root_causes=root_causes,
             next_steps=next_steps,
             files_edited=files_edited,
             repo_root=eff_root,
@@ -560,6 +599,7 @@ def _build_checkpoint_from_parsed(
             decisions=decisions,
             failing_tests=failing_tests,
             errors=errors,
+            root_causes=root_causes,
             next_steps=next_steps,
             files_edited=files_edited,
             repo_root=eff_root,
@@ -575,6 +615,7 @@ def _build_checkpoint_from_parsed(
             decisions=decisions,
             failing_tests=failing_tests,
             errors=errors,
+            root_causes=root_causes,
             next_steps=next_steps,
             files_edited=files_edited,
             repo_root=eff_root,
@@ -606,6 +647,7 @@ def _build_checkpoint_from_parsed(
         "commands": commands,
         "errors": errors,
         "failing_tests": failing_tests,
+        "root_causes": root_causes,
         "next_steps": next_steps,
         "source_path": source_path,
     }
@@ -617,15 +659,80 @@ def _build_checkpoint_from_parsed(
     return body
 
 
-def _path_matches_repo(candidate_cwd: str | None, text_sample: str, repo_root: Path) -> bool:
-    target = str(repo_root.resolve()).lower().replace("\\", "/")
-    name = repo_root.name.lower()
-    if candidate_cwd:
-        c_norm = candidate_cwd.lower().replace("\\", "/")
-        if target in c_norm or c_norm in target:
-            return True
-    sample_norm = text_sample.lower().replace("\\", "/")
-    return bool(target and target in sample_norm) or (len(name) >= 3 and name in sample_norm)
+def _cwd_in_repo(candidate_cwd: str | None, repo_root: Path) -> bool:
+    """Return ``True`` only when ``candidate_cwd`` resolves to ``repo_root`` or inside it."""
+    if not candidate_cwd or not str(candidate_cwd).strip():
+        return False
+    try:
+        cand = Path(str(candidate_cwd).strip()).expanduser().resolve()
+        root = repo_root.expanduser().resolve()
+    except (OSError, ValueError):
+        return False
+    if os.name == "nt":
+        cand_str = os.path.normcase(str(cand))
+        root_str = os.path.normcase(str(root))
+        try:
+            return os.path.commonpath([cand_str, root_str]) == root_str
+        except ValueError:
+            return False
+    try:
+        return cand == root or cand.is_relative_to(root)
+    except ValueError:
+        return False
+
+
+def _parse_transcript_for_agent(path: Path, agent_id: str) -> dict[str, Any]:
+    if agent_id == "codex":
+        return parse_codex_transcript(path)
+    if agent_id == "cursor":
+        return parse_cursor_transcript(path)
+    if agent_id == "antigravity":
+        return parse_antigravity_transcript(path)
+    return parse_claude_transcript(path)
+
+
+def purge_bad_session_checkpoints(
+    store: HMGStore,
+    *,
+    repo_roots: dict[str, Path] | None = None,
+    repo_dir: str | Path | None = None,
+) -> list[str]:
+    """Delete stored session checkpoints whose source transcript cwd does not match their repo root."""
+    roots: dict[str, Path] = {}
+    if repo_roots:
+        for sc, p in repo_roots.items():
+            roots[sanitize_scope(sc)] = detect_repo_root(p) or Path(p).resolve()
+    if repo_dir is not None:
+        r_path = detect_repo_root(repo_dir) or Path(repo_dir).resolve()
+        roots.setdefault(detect_repo_scope(r_path), r_path)
+
+    if not roots:
+        return []
+
+    purged: list[str] = []
+    for cp in store.list_session_checkpoints():
+        scope = str(cp.get("scope") or "")
+        repo_root = roots.get(scope)
+        if repo_root is None:
+            continue
+        src_raw = str(cp.get("source_path") or "").strip()
+        if not src_raw:
+            continue
+        src_path = Path(src_raw)
+        if not src_path.is_file():
+            continue
+        agent_id = str(cp.get("agent_id") or "").lower()
+        if src_path.name == "opencode.db" or agent_id == "opencode":
+            parsed, status = parse_opencode_db(src_path, repo_dir=repo_root)
+            is_valid = status == "ok" and parsed is not None
+        else:
+            parsed = _parse_transcript_for_agent(src_path, agent_id)
+            is_valid = _cwd_in_repo(parsed.get("cwd"), repo_root)
+        if not is_valid:
+            if store.delete_session_checkpoint(scope):
+                store.delete_session_cursors_for_scope(scope)
+                purged.append(scope)
+    return purged
 
 
 def discover_latest_session(
@@ -633,7 +740,7 @@ def discover_latest_session(
     *,
     home: str | Path | None = None,
 ) -> tuple[str, dict[str, Any], str] | None:
-    """Discover the newest local session across verified agent adapters matching ``repo_dir``."""
+    """Discover the newest local session across verified agent adapters whose cwd is inside ``repo_dir``."""
     root = detect_repo_root(repo_dir) or Path(repo_dir).resolve()
     base = Path(home).expanduser() if home is not None else Path.home()
     candidates: list[tuple[float, str, dict[str, Any], str]] = []
@@ -643,27 +750,32 @@ def discover_latest_session(
     if claude_projects.is_dir():
         for p in sorted(claude_projects.rglob("*.jsonl"), key=lambda x: x.stat().st_mtime, reverse=True)[:15]:
             parsed = parse_claude_transcript(p)
-            sample = " ".join(m.get("text", "") for m in parsed["messages"][:4])
-            if _path_matches_repo(parsed["cwd"], f"{p} {sample}", root):
+            if _cwd_in_repo(parsed["cwd"], root):
                 candidates.append((parsed["ts"], "claude-code", parsed, str(p)))
 
     # 2. Codex CLI rollout transcripts
-    codex_home = Path(os.environ["CODEX_HOME"]).expanduser() if (home is None and os.environ.get("CODEX_HOME")) else (base / ".codex")
+    codex_home = (
+        Path(os.environ["CODEX_HOME"]).expanduser()
+        if (home is None and os.environ.get("CODEX_HOME"))
+        else (base / ".codex")
+    )
     codex_sessions = codex_home / "sessions"
     if codex_sessions.is_dir():
         for p in sorted(codex_sessions.rglob("rollout-*.jsonl"), key=lambda x: x.stat().st_mtime, reverse=True)[:20]:
             parsed = parse_codex_transcript(p)
-            sample = " ".join(m.get("text", "") for m in parsed["messages"][:4])
-            if _path_matches_repo(parsed["cwd"], sample, root):
+            if _cwd_in_repo(parsed["cwd"], root):
                 candidates.append((parsed["ts"], "codex", parsed, str(p)))
 
     # 3. Cursor agent-transcripts
     cursor_projects = base / ".cursor" / "projects"
     if cursor_projects.is_dir():
-        for p in sorted(cursor_projects.glob("*/agent-transcripts/*.jsonl"), key=lambda x: x.stat().st_mtime, reverse=True)[:15]:
+        for p in sorted(
+            cursor_projects.glob("*/agent-transcripts/*.jsonl"),
+            key=lambda x: x.stat().st_mtime,
+            reverse=True,
+        )[:15]:
             parsed = parse_cursor_transcript(p)
-            sample = " ".join(m.get("text", "") for m in parsed["messages"][:4])
-            if _path_matches_repo(parsed["cwd"], f"{p.parent.parent.name} {sample}", root):
+            if _cwd_in_repo(parsed["cwd"], root):
                 candidates.append((parsed["ts"], "cursor", parsed, str(p)))
 
     # 4. Antigravity brain logs
@@ -671,10 +783,13 @@ def discover_latest_session(
         ag_brain = base / ".gemini" / folder / "brain"
         if not ag_brain.is_dir():
             continue
-        for p in sorted(ag_brain.glob("*/.system_generated/logs/transcript.jsonl"), key=lambda x: x.stat().st_mtime, reverse=True)[:15]:
+        for p in sorted(
+            ag_brain.glob("*/.system_generated/logs/transcript.jsonl"),
+            key=lambda x: x.stat().st_mtime,
+            reverse=True,
+        )[:15]:
             parsed = parse_antigravity_transcript(p)
-            sample = " ".join(m.get("text", "") for m in parsed["messages"][:4])
-            if _path_matches_repo(parsed["cwd"], sample, root):
+            if _cwd_in_repo(parsed["cwd"], root):
                 candidates.append((parsed["ts"], "antigravity", parsed, str(p)))
 
     # 5. OpenCode SQLite (read-only schema-verified)
@@ -685,7 +800,12 @@ def discover_latest_session(
                 if os.environ.get(env_k):
                     oc_paths.append(Path(os.environ[env_k]) / "opencode" / "opencode.db")
         else:
-            oc_paths.extend([base / "AppData" / "Local" / "opencode" / "opencode.db", base / "AppData" / "Roaming" / "opencode" / "opencode.db"])
+            oc_paths.extend(
+                [
+                    base / "AppData" / "Local" / "opencode" / "opencode.db",
+                    base / "AppData" / "Roaming" / "opencode" / "opencode.db",
+                ]
+            )
     for oc_db in oc_paths:
         if oc_db.is_file():
             parsed, status = parse_opencode_db(oc_db, repo_dir=root)
@@ -783,27 +903,64 @@ def harvest_latest_for_repo(
     """Discover and harvest the newest local agent session for ``repo_dir`` even without hooks."""
     root = detect_repo_root(repo_dir) or Path(repo_dir).resolve()
     eff_scope = sanitize_scope(scope) if scope else detect_repo_scope(root)
-    found = discover_latest_session(root, home=home)
-    if found is None:
-        return {"ok": True, "found": False, "saved": False, "scope": eff_scope, "agent_id": None, "checkpoint": None}
-
-    agent_id, parsed, src_path = found
-    checkpoint = _build_checkpoint_from_parsed(
-        parsed,
-        agent_id=agent_id,
-        scope=eff_scope,
-        repo_root=root,
-        event_name="AutoHarvest",
-        source_path=src_path,
-    )
     owns_store = store is None
     eff_store = store or HMGStore(db_path=str(db_path))
     try:
+        purge_bad_session_checkpoints(eff_store, repo_roots={eff_scope: root})
+        found = discover_latest_session(root, home=home)
+        if found is None:
+            return {
+                "ok": True,
+                "found": False,
+                "saved": False,
+                "scope": eff_scope,
+                "agent_id": None,
+                "checkpoint": None,
+            }
+
+        agent_id, parsed, src_path = found
+        checkpoint = _build_checkpoint_from_parsed(
+            parsed,
+            agent_id=agent_id,
+            scope=eff_scope,
+            repo_root=root,
+            event_name="AutoHarvest",
+            source_path=src_path,
+        )
         prev = eff_store.get_session_checkpoint(eff_scope)
-        if prev and prev.get("content_hash") == checkpoint["content_hash"]:
-            return {"ok": True, "found": True, "saved": False, "changed": False, "scope": eff_scope, "agent_id": agent_id, "checkpoint": prev}
+        if prev is not None:
+            if prev.get("content_hash") == checkpoint["content_hash"]:
+                return {
+                    "ok": True,
+                    "found": True,
+                    "saved": False,
+                    "changed": False,
+                    "scope": eff_scope,
+                    "agent_id": agent_id,
+                    "checkpoint": prev,
+                }
+            prev_ts = float(prev.get("updated_ts") or 0.0)
+            cand_ts = float(checkpoint.get("updated_ts") or 0.0)
+            if cand_ts < prev_ts:
+                return {
+                    "ok": True,
+                    "found": True,
+                    "saved": False,
+                    "changed": False,
+                    "scope": eff_scope,
+                    "agent_id": str(prev.get("agent_id") or agent_id),
+                    "checkpoint": prev,
+                }
         eff_store.upsert_session_checkpoint(checkpoint)
-        return {"ok": True, "found": True, "saved": True, "changed": True, "scope": eff_scope, "agent_id": agent_id, "checkpoint": checkpoint}
+        return {
+            "ok": True,
+            "found": True,
+            "saved": True,
+            "changed": True,
+            "scope": eff_scope,
+            "agent_id": agent_id,
+            "checkpoint": checkpoint,
+        }
     finally:
         if owns_store:
             eff_store.close()
@@ -841,6 +998,7 @@ def build_session_brief(
             ("Goal & Latest Requests", [cp["goal"]] if cp.get("goal") else []),
             ("Constraints (Do Not Touch)", list(cp.get("constraints") or [])),
             ("Decisions", list(cp.get("decisions") or [])),
+            ("Root-Cause Findings", list(cp.get("root_causes") or [])),
             ("Files Edited", list(cp.get("files_edited") or [])),
             ("Last Commands & Errors", list(cp.get("commands") or []) + list(cp.get("errors") or [])),
             ("Failing Tests", list(cp.get("failing_tests") or [])),

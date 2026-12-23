@@ -181,7 +181,20 @@ def test_http_caller_cannot_self_grant_explicit_or_confirmed_trust(tmp_path: Pat
     srv, rt, cfg = _start_default_daemon(tmp_path)
     try:
         tok = (tmp_path / "daemon.token").read_text(encoding="utf-8").strip()
+        # Exchange bearer token for cookie session (web UI path)
+        st_auth, auth_hdrs, _ = _raw_http(
+            "127.0.0.1",
+            cfg.port,
+            "POST",
+            "/v1/auth/session",
+            headers={"Host": f"127.0.0.1:{cfg.port}", "Content-Type": "application/json"},
+            body=json.dumps({"token": tok}).encode("utf-8"),
+        )
+        assert st_auth == 200
+        cookie_pair = auth_hdrs["set-cookie"].split(";", 1)[0]
+
         for claimed_tier in ("explicit", "confirmed"):
+            # Web/browser callers (cookie or Origin header) cannot self-grant explicit/confirmed trust
             st, _h, raw = _raw_http(
                 "127.0.0.1",
                 cfg.port,
@@ -190,7 +203,8 @@ def test_http_caller_cannot_self_grant_explicit_or_confirmed_trust(tmp_path: Pat
                 headers={
                     "Host": f"127.0.0.1:{cfg.port}",
                     "Content-Type": "application/json",
-                    "Authorization": f"Bearer {tok}",
+                    "Cookie": cookie_pair,
+                    "X-ChronoHMG-UI": "1",
                 },
                 body=json.dumps(
                     {
@@ -208,6 +222,31 @@ def test_http_caller_cannot_self_grant_explicit_or_confirmed_trust(tmp_path: Pat
                     node = rt.mem.store.get_node(act["mem_id"])
                     assert node is not None
                     assert node.source_tier.value in ("inferred", "untrusted")
+
+            # Authenticated non-browser local bearer caller may persist explicit/confirmed rules
+            st_local, _h, raw_local = _raw_http(
+                "127.0.0.1",
+                cfg.port,
+                "POST",
+                "/v1/ingest",
+                headers={
+                    "Host": f"127.0.0.1:{cfg.port}",
+                    "Content-Type": "application/json",
+                    "Authorization": f"Bearer {tok}",
+                    "X-ChronoHMG-Agent": "claude-code",
+                },
+                body=json.dumps(
+                    {
+                        "text": f"Always run local_{claimed_tier}_check before deploy.",
+                        "source_tier": claimed_tier,
+                        "scope": "repo:sec",
+                    }
+                ).encode("utf-8"),
+            )
+            assert st_local == 200
+            local_data = json.loads(raw_local.decode("utf-8"))
+            assert local_data["effective_source_tier"] == claimed_tier
+            assert any(act["status"] == "activated" for act in local_data.get("actions", []))
     finally:
         _stop_daemon(srv, rt)
 
@@ -216,6 +255,7 @@ def test_ui_sets_httponly_samesite_cookie_and_never_leaks_token_in_html(tmp_path
     srv, rt, cfg = _start_default_daemon(tmp_path)
     try:
         tok = (tmp_path / "daemon.token").read_text(encoding="utf-8").strip()
+        # Unauthenticated GET /ui serves shell HTML without issuing a cookie or leaking token
         st, hdrs, raw = _raw_http(
             "127.0.0.1",
             cfg.port,
@@ -226,7 +266,19 @@ def test_ui_sets_httponly_samesite_cookie_and_never_leaks_token_in_html(tmp_path
         assert st == 200
         html = raw.decode("utf-8")
         assert tok not in html
-        cookie = hdrs.get("set-cookie", "")
+        assert "set-cookie" not in hdrs
+
+        # Exchange valid token for HttpOnly; SameSite=Strict cookie
+        st_auth, auth_hdrs, _ = _raw_http(
+            "127.0.0.1",
+            cfg.port,
+            "POST",
+            "/v1/auth/session",
+            headers={"Host": f"127.0.0.1:{cfg.port}", "Content-Type": "application/json"},
+            body=json.dumps({"token": tok}).encode("utf-8"),
+        )
+        assert st_auth == 200
+        cookie = auth_hdrs.get("set-cookie", "")
         assert "HttpOnly" in cookie and "SameSite=Strict" in cookie
         cookie_pair = cookie.split(";", 1)[0]
 

@@ -225,8 +225,8 @@ def test_remote_http_mode_against_ephemeral_daemon(tmp_path):
     try:
         rem = ChronoMemory.remote(f"http://127.0.0.1:{port}", token=runtime.auth_token, agent_id="sdk-test")
         r = rem.add("Always deploy frontend with Vite on Vercel.", scope="repo:web", turn_id="rt1")
-        # HTTP callers are capped to inferred (staged) until corroborated via feedback or explicit local write
-        assert any(a.status == "staged" for a in r.actions)
+        # Authenticated local bearer SDK save with explicit trust activates directly
+        assert any(a.status == "activated" for a in r.actions)
         mem_id = next(a.mem_id for a in r.actions if a.mem_id)
         fb = rem.feedback(mem_id, "+", weight=2.0)
         assert fb is not None and fb.id == mem_id and fb.state.value == "active"

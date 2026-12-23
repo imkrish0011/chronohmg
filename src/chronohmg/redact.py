@@ -32,12 +32,36 @@ _MASK_PATTERNS: list[tuple[str, re.Pattern[str], str]] = [
         r"\1\2:[REDACTED]\4",
     ),
     (
+        "auth_header",
+        re.compile(r"(?i)\b(authorization\s*:\s*(?:bearer|basic|token)\s+)([^\s\"',;]+)"),
+        r"\1[REDACTED]",
+    ),
+    (
+        "cli_secret_flag",
+        re.compile(
+            r"(?i)(--(?:password|passwd|pwd|secret|api[-_]?key|access[-_]?token|auth[-_]?token))"
+            r"(\s+)(?!-)([\"'][^\"']+[\"']|[^\s,;]+)"
+        ),
+        r"\1\2[REDACTED]",
+    ),
+    (
         "env_secret_assign",
         re.compile(
-            r"(?i)\b(password|passwd|pwd|secret|api[_-]?key|access[_-]?token|auth[_-]?token|private[_-]?key)"
-            r"(\s*[:=]\s*)([\"']?)([^\s\"',;]{6,})(\3)"
+            r"(?i)\b([A-Z0-9_]*(?:password|passwd|pwd|secret|"
+            r"api[_-]?key|access[_-]?token|auth[_-]?token|private[_-]?key))"
+            r"(\s*[:=]\s*)(?:\"[^\"]+\"|'[^']+'|[^\s\"',;]+)"
         ),
-        r"\1\2\3[REDACTED]\5",
+        r"\1\2[REDACTED]",
+    ),
+    (
+        "prose_password",
+        re.compile(
+            r"(?i)\b(password|passwd|pwd)(\s+(?:is|was)\s+)"
+            r"(?!(?:required|missing|empty|invalid|incorrect|wrong|set|unset|stored|hashed|"
+            r"encrypted|expired|reset|changed|not|a|an|the|in|on|from|for|to|at)\b)"
+            r"(\"[^\"]+\"|'[^']+'|[^\s,;]+)"
+        ),
+        r"\1\2[REDACTED]",
     ),
 ]
 

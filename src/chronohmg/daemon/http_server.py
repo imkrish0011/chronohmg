@@ -34,6 +34,8 @@ from .tracker import AgentActivityTracker, db_footprint, derive_checkpoint_path
 
 _LOOPBACK_BIND_HOSTS = {"127.0.0.1", "localhost", "::1"}
 _ALLOWED_HTTP_SOURCE_TIERS = {"inferred", "untrusted"}
+_LOCAL_TRUSTED_TIERS = {"explicit", "confirmed", "inferred", "untrusted"}
+_UNTRUSTED_WEB_AGENTS = {"web", "web-ui", "browser", "webpage", "crawler", "scraper", "fetch"}
 _UI_COOKIE_NAME = "chronohmg_session"
 
 logger = logging.getLogger("chronohmg.daemon")
@@ -249,13 +251,23 @@ class _ChronoHandler(BaseHTTPRequestHandler):
             return hdr
         return default
 
-    def _send_json(self, status: int, payload: dict[str, Any], *, close_connection: bool = False) -> None:
+    def _send_json(
+        self,
+        status: int,
+        payload: dict[str, Any],
+        *,
+        close_connection: bool = False,
+        extra_headers: dict[str, str] | None = None,
+    ) -> None:
         body = json.dumps(payload, ensure_ascii=False, allow_nan=False).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Cache-Control", "no-store")
+        if extra_headers:
+            for k, v in extra_headers.items():
+                self.send_header(k, v)
         if close_connection:
             self.send_header("Connection", "close")
             self.close_connection = True
@@ -514,7 +526,8 @@ class _ChronoHandler(BaseHTTPRequestHandler):
             return
 
         if path in ("/", "/ui"):
-            self._send_html(HTTPStatus.OK, self._render_ui_html(), set_ui_cookie=True)
+            grant_cookie = self._auth_kind() == "bearer"
+            self._send_html(HTTPStatus.OK, self._render_ui_html(), set_ui_cookie=grant_cookie)
             return
 
         if not self._authorized(is_write=False):
@@ -568,6 +581,25 @@ class _ChronoHandler(BaseHTTPRequestHandler):
                     query_val=qs.get("next_agent", [None])[0],
                     default="next-agent",
                 )
+                raw_cwd = (
+                    qs.get("cwd", [None])[0]
+                    or qs.get("repo_dir", [None])[0]
+                    or self.runtime.cfg.auto_sync_path
+                )
+                if raw_cwd and str(raw_cwd).strip():
+                    target_dir = Path(str(raw_cwd).strip()).expanduser()
+                    if target_dir.is_dir():
+                        try:
+                            from .harvester import harvest_latest_for_repo
+
+                            harvest_latest_for_repo(
+                                target_dir,
+                                db_path=self.runtime.mem.store.db_path,
+                                store=self.runtime.mem.store,
+                                scope=scope,
+                            )
+                        except Exception:
+                            pass
                 pkt = self.runtime.tracker.build_handoff_packet(
                     self.runtime.mem,
                     scope,
@@ -713,9 +745,40 @@ class _ChronoHandler(BaseHTTPRequestHandler):
         self._send_json(HTTPStatus.NOT_FOUND, {"error": f"unknown endpoint: {path}"})
 
     def do_POST(self) -> None:  # noqa: N802
-        """Handle authenticated JSON POST endpoints (ingest, recall, feedback, replace, rollback, compact, handoff, sync)."""
+        """Handle authenticated JSON POST endpoints (auth/session, ingest, recall, feedback, handoff, sync)."""
         if not self._check_request_security(require_json=True):
             return
+        path = urlparse(self.path).path
+        if path == "/v1/auth/session":
+            body, err, close_conn = self._read_json_body()
+            if err is not None:
+                self._send_json(err[0], err[1], close_connection=close_conn)
+                return
+            assert body is not None
+            supplied = ""
+            raw_tok = body.get("token")
+            if isinstance(raw_tok, str) and raw_tok.strip():
+                supplied = raw_tok.strip()
+            else:
+                auth = self.headers.get("Authorization", "")
+                parts = auth.split(None, 1)
+                if len(parts) == 2 and parts[0].lower() == "bearer":
+                    supplied = parts[1].strip()
+            if not supplied or not verify_secret(supplied, self.runtime.auth_token):
+                self._send_json(
+                    HTTPStatus.UNAUTHORIZED,
+                    {"error": "missing or invalid bearer token"},
+                    close_connection=True,
+                )
+                return
+            cookie_val = f"{_UI_COOKIE_NAME}={self.runtime.ui_cookie_value}; HttpOnly; SameSite=Strict; Path=/"
+            self._send_json(
+                HTTPStatus.OK,
+                {"ok": True},
+                extra_headers={"Set-Cookie": cookie_val},
+            )
+            return
+
         kind = self._auth_kind()
         if kind is None:
             # Close connection so an unread POST body cannot desync HTTP/1.1 keep-alive.
@@ -739,7 +802,6 @@ class _ChronoHandler(BaseHTTPRequestHandler):
             return
         assert body is not None
 
-        path = urlparse(self.path).path
         mem = self.runtime.mem
         t0 = time.perf_counter()
         agent_id = self._resolve_agent_id(body, default="http")
@@ -760,9 +822,20 @@ class _ChronoHandler(BaseHTTPRequestHandler):
                     return
                 scope = sanitize_scope(str(body.get("scope", self.runtime.cfg.default_scope)))
                 scope_for_err = scope
-                # Security invariant: HTTP callers cannot self-grant explicit or confirmed trust.
+                # Security invariant: only non-browser, bearer-authenticated local callers may write
+                # explicit/confirmed memories. Cookie/web/Origin/untrusted callers stay inferred/untrusted.
+                is_web_or_browser = (
+                    kind != "bearer"
+                    or bool(self.headers.get("Origin"))
+                    or bool(self.headers.get("Sec-Fetch-Site"))
+                    or self.headers.get("X-ChronoHMG-UI", "").strip() == "1"
+                    or agent_id.strip().lower() in _UNTRUSTED_WEB_AGENTS
+                )
                 requested_tier = str(body.get("source_tier", "inferred")).strip().lower()
-                effective_tier = requested_tier if requested_tier in _ALLOWED_HTTP_SOURCE_TIERS else "inferred"
+                if is_web_or_browser:
+                    effective_tier = requested_tier if requested_tier in _ALLOWED_HTTP_SOURCE_TIERS else "inferred"
+                else:
+                    effective_tier = requested_tier if requested_tier in _LOCAL_TRUSTED_TIERS else "inferred"
                 res = mem.ingest(
                     text,
                     turn_id=turn_id,

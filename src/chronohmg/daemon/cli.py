@@ -277,12 +277,17 @@ def _handle_handoff_save(args: argparse.Namespace, cfg: DaemonConfig) -> int:
 def _handle_handoff_resume(args: argparse.Namespace, cfg: DaemonConfig) -> int:
     url = (args.url or cfg.base_url).rstrip("/")
     db = args.db or cfg.db_path
-    token = args.token if args.token is not None else (cfg.auth_token or read_local_token(getattr(args, "db", None) or cfg.db_path))
-    scope = sanitize_scope(args.scope) if args.scope else detect_repo_scope(os.getcwd())
+    token = (
+        args.token
+        if args.token is not None
+        else (cfg.auth_token or read_local_token(getattr(args, "db", None) or cfg.db_path))
+    )
+    eff_cwd = getattr(args, "cwd", None) or os.getcwd()
+    scope = sanitize_scope(args.scope) if args.scope else detect_repo_scope(eff_cwd)
 
     if _should_use_http(args.url, args.db, url):
         qs = urllib.parse.urlencode(
-            {"scope": scope, "budget": args.budget, "next_agent": args.next_agent}
+            {"scope": scope, "budget": args.budget, "next_agent": args.next_agent, "cwd": eff_cwd}
         )
         status, data = _http_json_request(
             f"{url}/v1/handoff?{qs}",
@@ -307,6 +312,13 @@ def _handle_handoff_resume(args: argparse.Namespace, cfg: DaemonConfig) -> int:
         cold_log=cfg.resolved_cold_log(open_db) if open_db != ":memory:" else None,
         config=ChronoConfig(token_budget=cfg.budget, strict_scope=cfg.strict_scope),
     ) as mem:
+        if eff_cwd:
+            try:
+                from .harvester import harvest_latest_for_repo
+
+                harvest_latest_for_repo(eff_cwd, db_path=open_db, store=mem.store, scope=scope)
+            except Exception:
+                pass
         packet = tracker.build_handoff_packet(mem, scope, budget=args.budget, next_agent=args.next_agent)
     if args.json:
         _safe_print(json.dumps(packet, indent=2, ensure_ascii=False))
@@ -485,6 +497,7 @@ def main(argv: list[str] | None = None) -> int:
 
     p_hfr = hf_sub.add_parser("resume", help="Print the compact handoff prompt for the next coding agent")
     p_hfr.add_argument("--scope", default=None)
+    p_hfr.add_argument("--cwd", default=None)
     p_hfr.add_argument("--budget", type=int, default=480)
     p_hfr.add_argument("--next-agent", default="next")
     p_hfr.add_argument("--url", default=None)

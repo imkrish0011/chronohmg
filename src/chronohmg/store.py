@@ -159,6 +159,7 @@ CREATE TABLE IF NOT EXISTS session_checkpoints (
     commands_json        TEXT NOT NULL DEFAULT '[]',
     errors_json          TEXT NOT NULL DEFAULT '[]',
     failing_tests_json   TEXT NOT NULL DEFAULT '[]',
+    root_causes_json     TEXT NOT NULL DEFAULT '[]',
     next_steps_json      TEXT NOT NULL DEFAULT '[]',
     source_path          TEXT NOT NULL DEFAULT '',
     content_hash         TEXT NOT NULL DEFAULT '',
@@ -266,6 +267,12 @@ class HMGStore:
             self._conn.execute("PRAGMA journal_mode = WAL;")
             self._conn.execute("PRAGMA synchronous = NORMAL;")
         self._conn.executescript(_DDL)
+        cp_cols = {
+            str(r[1])
+            for r in self._conn.execute("PRAGMA table_info(session_checkpoints)").fetchall()
+        }
+        if "root_causes_json" not in cp_cols:
+            self._conn.execute("ALTER TABLE session_checkpoints ADD COLUMN root_causes_json TEXT NOT NULL DEFAULT '[]'")
         self._fts_enabled = False
         try:
             self._conn.execute(
@@ -1125,8 +1132,8 @@ class HMGStore:
                     scope, agent_id, session_id, event_name, reason, goal,
                     latest_requests_json, constraints_json, decisions_json,
                     files_edited_json, commands_json, errors_json, failing_tests_json,
-                    next_steps_json, source_path, content_hash, updated_ts, updated_iso
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    root_causes_json, next_steps_json, source_path, content_hash, updated_ts, updated_iso
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(scope) DO UPDATE SET
                     agent_id = excluded.agent_id,
                     session_id = excluded.session_id,
@@ -1140,6 +1147,7 @@ class HMGStore:
                     commands_json = excluded.commands_json,
                     errors_json = excluded.errors_json,
                     failing_tests_json = excluded.failing_tests_json,
+                    root_causes_json = excluded.root_causes_json,
                     next_steps_json = excluded.next_steps_json,
                     source_path = excluded.source_path,
                     content_hash = excluded.content_hash,
@@ -1160,6 +1168,7 @@ class HMGStore:
                     json.dumps(list(cp.get("commands") or []), ensure_ascii=False),
                     json.dumps(list(cp.get("errors") or []), ensure_ascii=False),
                     json.dumps(list(cp.get("failing_tests") or []), ensure_ascii=False),
+                    json.dumps(list(cp.get("root_causes") or []), ensure_ascii=False),
                     json.dumps(list(cp.get("next_steps") or []), ensure_ascii=False),
                     str(cp.get("source_path", "")),
                     str(cp.get("content_hash", "")),
@@ -1178,6 +1187,8 @@ class HMGStore:
             ).fetchone()
         if row is None:
             return None
+        row_keys = set(row.keys())
+        root_causes_raw = row["root_causes_json"] if "root_causes_json" in row_keys else "[]"
         return {
             "scope": row["scope"],
             "agent_id": row["agent_id"],
@@ -1192,12 +1203,31 @@ class HMGStore:
             "commands": json.loads(row["commands_json"]),
             "errors": json.loads(row["errors_json"]),
             "failing_tests": json.loads(row["failing_tests_json"]),
+            "root_causes": json.loads(root_causes_raw),
             "next_steps": json.loads(row["next_steps_json"]),
             "source_path": row["source_path"],
             "content_hash": row["content_hash"],
             "updated_ts": float(row["updated_ts"]),
             "updated_iso": row["updated_iso"],
         }
+
+    def delete_session_checkpoint(self, scope: str) -> bool:
+        """Delete the session checkpoint for ``scope`` and return ``True`` if a row was removed."""
+        with self._lock:
+            cur = self._conn.execute("DELETE FROM session_checkpoints WHERE scope = ?", (scope,))
+            self._maybe_commit()
+            return cur.rowcount > 0
+
+    def delete_session_cursors_for_scope(self, scope: str) -> int:
+        """Delete all incremental transcript cursors recorded for ``scope``."""
+        needle = f"|{scope}|"
+        with self._lock:
+            cur = self._conn.execute(
+                "DELETE FROM session_cursors WHERE instr(source_key, ?) > 0",
+                (needle,),
+            )
+            self._maybe_commit()
+            return int(cur.rowcount or 0)
 
     def list_session_checkpoints(self) -> list[dict[str, Any]]:
         """List all harvested session checkpoints ordered newest first."""

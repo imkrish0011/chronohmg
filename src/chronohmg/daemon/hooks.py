@@ -198,7 +198,10 @@ def handle_session_start(
     resolved_scope = sanitize_scope(scope) if scope else detect_repo_scope(cwd)
     eff_token = token if token is not None else read_local_token(db_path)
     budget_cap = max(32, int(budget))
-    qs = urllib.parse.urlencode({"scope": resolved_scope, "budget": budget_cap, "next_agent": agent_id})
+    params: dict[str, str | int] = {"scope": resolved_scope, "budget": budget_cap, "next_agent": agent_id}
+    if cwd and str(cwd).strip():
+        params["cwd"] = str(cwd).strip()
+    qs = urllib.parse.urlencode(params)
     try:
         data = _http_get_json(
             f"{daemon_url.rstrip('/')}/v1/handoff?{qs}",
@@ -219,7 +222,7 @@ def handle_session_start(
             cp_path = derive_checkpoint_path(db_path)
             tracker = AgentActivityTracker(checkpoint_path=cp_path)
             with MemoryOS(db_path=db_path, config=ChronoConfig()) as mem:
-                if cwd and mem.store.get_session_checkpoint(resolved_scope) is None:
+                if cwd and str(cwd).strip():
                     harvest_latest_for_repo(cwd, db_path=db_path, store=mem.store, scope=resolved_scope)
                 if mem.store.get_session_checkpoint(resolved_scope) is not None:
                     brief = build_session_brief(mem, scope=resolved_scope, next_agent=agent_id, budget=budget_cap)

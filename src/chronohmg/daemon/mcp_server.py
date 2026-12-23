@@ -155,6 +155,7 @@ _TOOLS: list[dict[str, Any]] = [
                 "scope": {"type": "string", "description": "Optional repo scope override."},
                 "budget": {"type": "integer", "default": 480, "description": "Hard token budget ceiling."},
                 "next_agent": {"type": "string", "description": "Agent name taking over the task."},
+                "cwd": {"type": "string", "description": "Optional repository path to harvest newer sessions from."},
             },
         },
     },
@@ -553,12 +554,33 @@ class MCPServer:
                 scope = sanitize_scope(raw_scope) if isinstance(raw_scope, str) and raw_scope.strip() else self.default_scope
                 raw_next = args.get("next_agent")
                 next_agent = raw_next.strip() if isinstance(raw_next, str) and raw_next.strip() else self.agent_id
+                raw_cwd = args.get("cwd")
+                eff_cwd = (
+                    raw_cwd.strip()
+                    if isinstance(raw_cwd, str) and raw_cwd.strip()
+                    else (self.repo_cwd.strip() if isinstance(self.repo_cwd, str) and self.repo_cwd.strip() else None)
+                )
                 if self.http:
-                    qs = urllib.parse.urlencode({"scope": scope, "budget": budget_val, "next_agent": next_agent})
+                    params: dict[str, str | int] = {"scope": scope, "budget": budget_val, "next_agent": next_agent}
+                    if eff_cwd:
+                        params["cwd"] = eff_cwd
+                    qs = urllib.parse.urlencode(params)
                     data = self.http.get(f"/v1/handoff?{qs}", agent_id=next_agent)
                 else:
                     assert self.mem is not None
                     t0 = time.perf_counter()
+                    if eff_cwd:
+                        try:
+                            from .harvester import harvest_latest_for_repo
+
+                            harvest_latest_for_repo(
+                                eff_cwd,
+                                db_path=self.mem.store.db_path,
+                                store=self.mem.store,
+                                scope=scope,
+                            )
+                        except Exception:
+                            pass
                     data = self.tracker.build_handoff_packet(
                         self.mem,
                         scope,

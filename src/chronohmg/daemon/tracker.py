@@ -572,7 +572,17 @@ class AgentActivityTracker:
             except Exception:
                 session_cp = None
 
-        if session_cp is not None and checkpoint is None:
+        use_session_cp = False
+        if session_cp is not None:
+            if checkpoint is None:
+                use_session_cp = True
+            else:
+                sess_iso = str(session_cp.get("updated_iso") or "")
+                manual_iso = str(checkpoint.get("updated_iso") or "")
+                if sess_iso and manual_iso and sess_iso > manual_iso:
+                    use_session_cp = True
+
+        if use_session_cp and session_cp is not None:
             from .harvester import build_session_brief
 
             brief = build_session_brief(mem, scope=norm_scope, next_agent=safe_next, budget=budget_cap)
@@ -590,6 +600,7 @@ class AgentActivityTracker:
                     "next_steps": list(session_cp.get("next_steps") or []),
                     "files_touched": list(session_cp.get("files_edited") or []),
                     "blockers": list(session_cp.get("failing_tests") or []) + list(session_cp.get("errors") or []),
+                    "root_causes": list(session_cp.get("root_causes") or []),
                     "updated_iso": session_cp.get("updated_iso", ""),
                     "logical_clock": round(clock, 4),
                 },

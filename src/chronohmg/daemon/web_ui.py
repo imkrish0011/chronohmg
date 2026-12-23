@@ -1905,6 +1905,10 @@ _TEMPLATE = r"""<!DOCTYPE html>
               <div class="meta-label">Decisions</div>
               <ul class="checklist" id="ho-decisions"></ul>
             </div>
+            <div id="ho-root-causes-wrap" style="display:none;">
+              <div class="meta-label">Root-cause findings</div>
+              <ul class="checklist" id="ho-root-causes"></ul>
+            </div>
             <div id="ho-failing-wrap" style="display:none;">
               <div class="meta-label">Failing tests &amp; errors</div>
               <div class="pill-list" id="ho-failing"></div>
@@ -2901,6 +2905,18 @@ _TEMPLATE = r"""<!DOCTYPE html>
       decBox.appendChild(li);
     });
 
+    var rcWrap = document.getElementById('ho-root-causes-wrap');
+    var rcBox = document.getElementById('ho-root-causes');
+    clearEl(rcBox);
+    var rootCauses = (scp && Array.isArray(scp.root_causes)) ? scp.root_causes : ((cp && Array.isArray(cp.root_causes)) ? cp.root_causes : []);
+    rcWrap.style.display = rootCauses.length ? 'block' : 'none';
+    rootCauses.forEach(function (rc) {
+      var li = el('li');
+      li.appendChild(el('span', 'check-bullet', '!'));
+      li.appendChild(el('span', '', rc));
+      rcBox.appendChild(li);
+    });
+
     var failWrap = document.getElementById('ho-failing-wrap');
     var failBox = document.getElementById('ho-failing');
     clearEl(failBox);
@@ -3480,11 +3496,28 @@ _TEMPLATE = r"""<!DOCTYPE html>
     document.getElementById('qho-task').scrollIntoView({ behavior: 'smooth', block: 'center' });
   });
 
-  // Auth bar
+  // Auth bar: exchange bearer token for an HttpOnly SameSite=Strict session cookie
   document.getElementById('auth-save-btn').addEventListener('click', function () {
-    state.token = document.getElementById('auth-token-input').value.trim();
-    try { sessionStorage.setItem('chronohmg_auth_token', state.token); } catch (e) {}
-    poll();
+    var rawToken = document.getElementById('auth-token-input').value.trim();
+    if (!rawToken) return;
+    fetch('/v1/auth/session', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json', 'X-ChronoHMG-UI': '1', 'X-ChronoHMG-Agent': 'web-ui' },
+      body: JSON.stringify({ token: rawToken })
+    }).then(function (resp) {
+      if (!resp.ok) {
+        showToast('Invalid access token.', 'bad');
+        return;
+      }
+      state.token = '';
+      document.getElementById('auth-token-input').value = '';
+      try { sessionStorage.removeItem('chronohmg_auth_token'); } catch (e) {}
+      document.getElementById('auth-bar').classList.remove('show');
+      poll();
+    }).catch(function () {
+      showToast('Could not connect to daemon.', 'bad');
+    });
   });
 
   // Save Handoff Form
