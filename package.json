@@ -1,0 +1,15 @@
+{
+  "name": "chronohmg-dev-server",
+  "version": "0.7.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node server.mjs",
+    "start": "node server.mjs",
+    "build": "python3 -m compileall -q src",
+    "lint": "python3 -m compileall -q src tests chronoarena benchmarks"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

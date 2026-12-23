@@ -18,6 +18,7 @@ import subprocess
 import time
 from typing import Any
 
+from ..constraints import CONSTRAINT_RE, is_constraint_sentence
 from ..encoding import normalize_scope
 from ..models import LifecycleState
 from ..mos import MemoryOS
@@ -57,27 +58,10 @@ AGENT_SUPPORT_MATRIX: dict[str, dict[str, str]] = {
     },
 }
 
-_CONSTRAINT_RE = re.compile(
-    r"(?i)\b(?:"
-    r"don'?t\s+(?:touch|edit|modify|change|break|delete|remove|push|commit|alter)|"
-    r"do\s+not\s+(?:touch|edit|modify|change|break|delete|remove|push|commit|alter)|"
-    r"must\s+not\s+(?:touch|edit|modify|change|break|delete|alter)|"
-    r"shouldn'?t\s+(?:touch|edit|modify|change|break|delete|alter|remove)|"
-    r"should\s+not\s+(?:touch|edit|modify|change|break|delete|alter|remove)|"
-    r"leave\s+(?:the\s+)?\S+(?:\s+\S+)?\s+(?:untouched|unchanged|alone|as[- ]is)|"
-    r"keep\s+(?:the\s+)?\S+\s+(?:unchanged|frozen|as[- ]is)|"
-    r"hands?\s+off\b|"
-    r"off[- ]limits\b|"
-    r"stay\s+away\s+from\b|"
-    r"no\s+(?:edits|changes|modifications|updates|commits|touches)\s+(?:to|in|under|on)\b|"
-    r"freezing\s+\S+|"
-    r"code\s+freeze\b|"
-    r"only\s+(?:touch|edit|modify|change)\s+(?:files\s+)?(?:in|under)\b|"
-    r"avoid\s+(?:touching|editing|modifying|changing|altering|mutating|making\s+changes)\b|"
-    r"defer\s+(?:refactoring|changing|editing|modifying|touching|migrating|rewriting)\b|"
-    r"hold\s+off\s+on\s+(?:changing|editing|modifying|touching|refactoring|migrating)\b|"
-    r"constraint:"
-    r")\b"
+_CONSTRAINT_RE = CONSTRAINT_RE
+_FILE_LINE_FINDING_RE = re.compile(
+    r"(?i)\b[A-Za-z0-9_./\\-]+\.(?:py|ts|tsx|js|jsx|go|rs|java|kt|sql|sh|ps1|toml|ya?ml|json|c|cpp|h|rb|php)"
+    r"(?::\d+|.{0,30}\bline\s+\d+\b)"
 )
 _ROOT_CAUSE_RE = re.compile(
     r"(?i)\b(?:"
@@ -221,16 +205,18 @@ def _extract_signals_from_text(
             step_txt = m_next.group(1).strip() or ln
             _append_unique(next_steps, step_txt, limit=5)
 
-        # Constraints, decisions & root-cause findings
+        # Constraints, decisions & root-cause/file-line findings
         for sent in re.split(r"(?<=[.!?])\s+", ln):
             st = sent.strip()
             if not st or len(st) < 6:
                 continue
-            if _CONSTRAINT_RE.search(st):
+            if is_constraint_sentence(st):
                 _append_unique(constraints, st, limit=6)
             if _DECISION_RE.search(st):
                 _append_unique(decisions, st, limit=6)
-            if _ROOT_CAUSE_RE.search(st):
+            if _ROOT_CAUSE_RE.search(st) or (
+                role == "assistant" and not is_error and _FILE_LINE_FINDING_RE.search(st)
+            ):
                 _append_unique(root_causes, st, limit=6)
 
         if role in ("assistant", "user") and not is_error:
@@ -902,7 +888,22 @@ def harvest_latest_for_repo(
 ) -> dict[str, Any]:
     """Discover and harvest the newest local agent session for ``repo_dir`` even without hooks."""
     root = detect_repo_root(repo_dir) or Path(repo_dir).resolve()
-    eff_scope = sanitize_scope(scope) if scope else detect_repo_scope(root)
+    detected_scope = detect_repo_scope(root)
+    if scope is not None and str(scope).strip():
+        eff_scope = sanitize_scope(scope)
+        if eff_scope != detected_scope:
+            return {
+                "ok": True,
+                "found": False,
+                "saved": False,
+                "skipped_reason": "scope_mismatch",
+                "scope": eff_scope,
+                "detected_scope": detected_scope,
+                "agent_id": None,
+                "checkpoint": None,
+            }
+    else:
+        eff_scope = detected_scope
     owns_store = store is None
     eff_store = store or HMGStore(db_path=str(db_path))
     try:

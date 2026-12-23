@@ -34,7 +34,7 @@ from .tracker import AgentActivityTracker, db_footprint, derive_checkpoint_path
 
 _LOOPBACK_BIND_HOSTS = {"127.0.0.1", "localhost", "::1"}
 _ALLOWED_HTTP_SOURCE_TIERS = {"inferred", "untrusted"}
-_LOCAL_TRUSTED_TIERS = {"explicit", "confirmed", "inferred", "untrusted"}
+_LOCAL_TRUSTED_TIERS = {"explicit", "inferred", "untrusted"}
 _UNTRUSTED_WEB_AGENTS = {"web", "web-ui", "browser", "webpage", "crawler", "scraper", "fetch"}
 _UI_COOKIE_NAME = "chronohmg_session"
 
@@ -834,6 +834,9 @@ class _ChronoHandler(BaseHTTPRequestHandler):
                 requested_tier = str(body.get("source_tier", "inferred")).strip().lower()
                 if is_web_or_browser:
                     effective_tier = requested_tier if requested_tier in _ALLOWED_HTTP_SOURCE_TIERS else "inferred"
+                elif requested_tier == "confirmed":
+                    # Callers cannot self-grant 'confirmed'; confirmation requires a deliberate user action.
+                    effective_tier = "explicit"
                 else:
                     effective_tier = requested_tier if requested_tier in _LOCAL_TRUSTED_TIERS else "inferred"
                 res = mem.ingest(

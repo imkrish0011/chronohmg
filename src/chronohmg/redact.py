@@ -39,7 +39,8 @@ _MASK_PATTERNS: list[tuple[str, re.Pattern[str], str]] = [
     (
         "cli_secret_flag",
         re.compile(
-            r"(?i)(--(?:password|passwd|pwd|secret|api[-_]?key|access[-_]?token|auth[-_]?token))"
+            r"(?i)(--(?:password|passwd|pwd|passphrase|passcode|secret|api[-_]?key|"
+            r"access[-_]?token|auth[-_]?token|token))"
             r"(\s+)(?!-)([\"'][^\"']+[\"']|[^\s,;]+)"
         ),
         r"\1\2[REDACTED]",
@@ -47,8 +48,8 @@ _MASK_PATTERNS: list[tuple[str, re.Pattern[str], str]] = [
     (
         "env_secret_assign",
         re.compile(
-            r"(?i)\b([A-Z0-9_]*(?:password|passwd|pwd|secret|"
-            r"api[_-]?key|access[_-]?token|auth[_-]?token|private[_-]?key))"
+            r"(?i)\b([A-Z0-9_]*(?:password|passwd|pwd|passphrase|passcode|secret|"
+            r"api[_-]?key|access[_-]?token|auth[_-]?token|private[_-]?key)|[A-Z0-9]+_pass|pass)"
             r"(\s*[:=]\s*)(?:\"[^\"]+\"|'[^']+'|[^\s\"',;]+)"
         ),
         r"\1\2[REDACTED]",
@@ -56,9 +57,14 @@ _MASK_PATTERNS: list[tuple[str, re.Pattern[str], str]] = [
     (
         "prose_password",
         re.compile(
-            r"(?i)\b(password|passwd|pwd)(\s+(?:is|was)\s+)"
+            r"(?i)\b("
+            r"(?:password|passwd|pwd|passphrase|passcode|secret|api[\s_-]?key|"
+            r"access[\s_-]?token|auth[\s_-]?token|token)"
+            r"(?:\s+(?:for|of)(?:\s+[A-Za-z0-9_.-]+){1,3})?"
+            r")(\s+(?:is|was)\s+)"
             r"(?!(?:required|missing|empty|invalid|incorrect|wrong|set|unset|stored|hashed|"
-            r"encrypted|expired|reset|changed|not|a|an|the|in|on|from|for|to|at)\b)"
+            r"encrypted|expired|reset|changed|too|not|valid|ok|optional|configured|provided|"
+            r"checked|verified|used|passed|masked|redacted|a|an|the|in|on|from|for|to|at)\b)"
             r"(\"[^\"]+\"|'[^']+'|[^\s,;]+)"
         ),
         r"\1\2[REDACTED]",

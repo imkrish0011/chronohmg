@@ -274,9 +274,12 @@ def _ingest_line(
 
     if not _can_open_embedded_db(db_path):
         return "offline", 0, 0
+    eff_tier = "explicit" if source_tier == "confirmed" else source_tier
+    if eff_tier not in ("explicit", "inferred", "untrusted"):
+        eff_tier = "inferred"
     try:
         with MemoryOS(db_path=db_path, config=ChronoConfig()) as mem:
-            res = mem.ingest(text, scope=scope, agent_id=agent_id, source_tier=source_tier)
+            res = mem.ingest(text, scope=scope, agent_id=agent_id, source_tier=eff_tier)
         stored = sum(1 for a in res.actions if a.status in stored_statuses)
         dropped = sum(1 for a in res.actions if a.status == "dropped")
         return "embedded", stored, dropped
@@ -502,7 +505,7 @@ def handle_post_commit(
         db_path=db_path,
         scope=resolved_scope,
         agent_id="git-hook",
-        source_tier="confirmed",
+        source_tier="explicit",
         token=eff_token,
         timeout=timeout,
     )

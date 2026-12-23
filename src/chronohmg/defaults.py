@@ -6,6 +6,7 @@ import hashlib
 import math
 import re
 
+from .constraints import CONSTRAINT_RE
 from .encoding import l2_normalize
 from .models import CandidateDraft
 
@@ -137,48 +138,8 @@ _RULE_PATTERNS: list[tuple[re.Pattern[str], str, str, str, float, bool]] = [
     (re.compile(r"(?i)\b(?:deadline|due(?:\s+date)?|submission)\s+(?:is|on|by)\b"), "Goal", "schedule", "project.deadline", 0.88, False),
     (re.compile(r"(?i)\b(?:migrated|switched)\b[^.]{0,60}\bto\s+(\S+)"), "Project", "architecture", "tech.stack", 0.92, True),
     (re.compile(r"(?i)\b(?:next\s+step(?:\s*[:\-]|s?\s+is)|next\s+thing\s+to\s+do|remaining\s+work\s*:|todo\s*:|follow[- ]?up\s*:)"), "Goal", "schedule", "", 0.88, False),
-    (
-        re.compile(
-            r"(?i)\b(?:don'?t|do\s+not|must\s+not|shouldn'?t|should\s+not)\s+"
-            r"(?:touch|edit|modify|change|break|delete|remove|push|commit|alter|"
-            r"overwrite|drop|use|give|suggest|write|log|store|expose)\b"
-        ),
-        "Constraint",
-        "constraints",
-        "",
-        0.90,
-        False,
-    ),
-    (
-        re.compile(
-            r"(?i)\b(?:leave|keep)\s+(?:the\s+)?\S+(?:\s+\S+)?\s+(?:untouched|unchanged|frozen|alone|as[- ]is)\b"
-        ),
-        "Constraint",
-        "constraints",
-        "",
-        0.88,
-        False,
-    ),
-    (
-        re.compile(
-            r"(?i)\b(?:"
-            r"stop\s+(?:giving|using|suggesting|writing|doing|touching)|"
-            r"avoid|hate|hands?\s+off|off[- ]limits|stay\s+away\s+from|code\s+freeze|"
-            r"freezing\s+\S+|"
-            r"no\s+(?:edits|changes|modifications|updates|commits|touches)\s+(?:to|in|under|on)|"
-            r"only\s+(?:touch|edit|modify|change)\s+(?:files\s+)?(?:in|under)|"
-            r"defer\s+(?:refactoring|changing|editing|modifying|touching|migrating|rewriting)|"
-            r"hold\s+off\s+on\s+(?:changing|editing|modifying|touching|refactoring|migrating)"
-            r")\b"
-        ),
-        "Constraint",
-        "constraints",
-        "",
-        0.88,
-        False,
-    ),
-    # Hinglish / code-mixed Roman-Hindi rules (SOV word order)
-    (re.compile(r"(?i)\bko\s+mat\s+(?:chhedna|badalna|hatana|touch|delete)\b"), "Constraint", "constraints", "", 0.89, False),
+    (CONSTRAINT_RE, "Constraint", "constraints", "", 0.90, False),
+    (re.compile(r"(?i)\bhate\b"), "Constraint", "constraints", "", 0.86, False),
     (re.compile(r"(?i)\b(?:hum|ham)\b.*\b(?:use\s+kar(?:te|o|na|enge)|rakhte|rakho|chalate|chalao)\b"), "Preference", "architecture", "tech.preference", 0.87, False),
     (re.compile(r"(?i)\bke\s+liye\b.*\b(?:use\s+kar(?:te|o|na|enge)|rakhte|rakho|chalate|chalao)\b"), "Preference", "architecture", "tech.preference", 0.87, False),
     # File + line number findings (bugs, crashes, traces — English & Hinglish)

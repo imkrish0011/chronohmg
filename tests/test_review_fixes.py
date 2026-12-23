@@ -237,7 +237,7 @@ def test_password_and_auth_header_redaction(raw: str, secret: str) -> None:
 def test_every_resume_harvests_newer_session_than_existing_checkpoint(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     fake_home = tmp_path / "home"
     repo = tmp_path / "demo_repo"
-    repo.mkdir()
+    (repo / ".git").mkdir(parents=True)
     monkeypatch.setenv("HOME", str(fake_home))
     monkeypatch.setenv("USERPROFILE", str(fake_home))
 
@@ -307,7 +307,7 @@ def test_every_resume_harvests_newer_session_than_existing_checkpoint(tmp_path: 
 def test_root_cause_findings_survive_harvest_and_handoff(tmp_path: Path) -> None:
     fake_home = tmp_path / "home"
     repo = tmp_path / "rc_repo"
-    repo.mkdir()
+    (repo / ".git").mkdir(parents=True)
     sess = fake_home / ".claude" / "projects" / "rc" / "s1.jsonl"
     _write_claude_session(
         sess,
@@ -434,7 +434,7 @@ def test_local_bearer_saves_activate_while_web_and_untrusted_stay_staged(tmp_pat
             )
             assert st == 200
             data = json.loads(raw.decode("utf-8"))
-            assert data["effective_source_tier"] == tier
+            assert data["effective_source_tier"] == "explicit"
             assert any(a["status"] == "activated" for a in data["actions"])
 
         # Cookie (web UI) caller cannot promote to explicit/confirmed

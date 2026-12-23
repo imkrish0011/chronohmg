@@ -346,9 +346,11 @@ def run_demo(
     gen_bar = _bar(gen_ratio, 18, use_unicode, pal, pal.green)
     mem_bar = _bar(mem_ratio, 18, use_unicode, pal, pal.orange)
 
+    q1_label = _pad(pal.soft('"What is 2 + 2?"'), 26)
+    q2_label = _pad(pal.soft('"Where do I live & stack?"'), 26)
     lines.append(
         _row(
-            f"{pal.bright('Q1')} {_pad(pal.soft('\"What is 2 + 2?\"'), 26)}  "
+            f"{pal.bright('Q1')} {q1_label}  "
             f"{gen_tag}  "
             f"{gen_bar}  "
             f"{pal.bright(f'{q_gen.tokens_used:>3}/{q_gen.budget}')} tok  "
@@ -357,7 +359,7 @@ def run_demo(
     )
     lines.append(
         _row(
-            f"{pal.bright('Q2')} {_pad(pal.soft('\"Where do I live & stack?\"'), 26)}  "
+            f"{pal.bright('Q2')} {q2_label}  "
             f"{mem_tag}  "
             f"{mem_bar}  "
             f"{pal.bright(f'{q_mem.tokens_used:>3}/{q_mem.budget}')} tok  "

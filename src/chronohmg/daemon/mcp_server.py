@@ -64,7 +64,7 @@ _TOOLS: list[dict[str, Any]] = [
                 "turn_id": {"type": "string", "description": "Optional provenance turn identifier."},
                 "source_tier": {
                     "type": "string",
-                    "enum": ["explicit", "confirmed", "inferred", "untrusted"],
+                    "enum": ["explicit", "inferred", "untrusted"],
                     "default": "explicit",
                 },
                 "agent_id": {"type": "string", "default": "mcp"},
@@ -360,11 +360,18 @@ class MCPServer:
             if name == "memory_ingest":
                 eff_agent = str(args.get("agent_id", self.agent_id)).strip() or self.agent_id
                 scope = sanitize_scope(str(args.get("scope", self.default_scope)))
+                raw_tier = str(args.get("source_tier", "explicit")).strip().lower()
+                if raw_tier == "confirmed":
+                    eff_tier = "explicit"
+                elif raw_tier in ("explicit", "inferred", "untrusted"):
+                    eff_tier = raw_tier
+                else:
+                    eff_tier = "inferred"
                 payload = {
                     "text": str(args["text"]),
                     "scope": scope,
                     "turn_id": args.get("turn_id"),
-                    "source_tier": str(args.get("source_tier", "explicit")),
+                    "source_tier": eff_tier,
                     "agent_id": eff_agent,
                 }
                 if self.http:

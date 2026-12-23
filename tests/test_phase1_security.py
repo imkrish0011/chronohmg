@@ -245,7 +245,7 @@ def test_http_caller_cannot_self_grant_explicit_or_confirmed_trust(tmp_path: Pat
             )
             assert st_local == 200
             local_data = json.loads(raw_local.decode("utf-8"))
-            assert local_data["effective_source_tier"] == claimed_tier
+            assert local_data["effective_source_tier"] == "explicit"
             assert any(act["status"] == "activated" for act in local_data.get("actions", []))
     finally:
         _stop_daemon(srv, rt)

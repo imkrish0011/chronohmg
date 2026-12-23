@@ -589,8 +589,13 @@ def main(argv: list[str] | None = None) -> int:
             url = args.url or cfg.base_url
             db = args.db or cfg.db_path
             scope = args.scope or cfg.default_scope
-            token = args.token if args.token is not None else (cfg.auth_token or read_local_token(getattr(args, "db", None) or cfg.db_path))
+            token = (
+                args.token
+                if args.token is not None
+                else (cfg.auth_token or read_local_token(getattr(args, "db", None) or cfg.db_path))
+            )
             agent_id = args.agent_id
+            repo_cwd = getattr(args, "cwd", None) or os.getcwd()
 
             if not args.standalone and daemon_is_alive(url):
                 print(f"[chronohmgd-mcp] proxying live daemon at {url}", file=sys.stderr, flush=True)
@@ -599,6 +604,7 @@ def main(argv: list[str] | None = None) -> int:
                     auth_token=token,
                     default_scope=scope,
                     agent_id=agent_id,
+                    repo_cwd=repo_cwd,
                     auto_scope=cfg.auto_scope,
                 )
                 srv.serve_stdio()
@@ -614,6 +620,7 @@ def main(argv: list[str] | None = None) -> int:
                     mem=mem,
                     default_scope=scope,
                     agent_id=agent_id,
+                    repo_cwd=repo_cwd,
                     auto_scope=cfg.auto_scope,
                 )
                 srv.serve_stdio()
