@@ -126,7 +126,7 @@ def _handle_sdk_command(args: argparse.Namespace) -> int:
     """Execute high-level SDK memory verbs (``add``, ``search``, ``recall``, etc.)."""
     with _open_sdk_client(args) as client:
         if args.cmd == "add":
-            res = client.add(
+            add_res = client.add(
                 args.text,
                 scope=args.scope,
                 source_tier=args.tier,
@@ -134,10 +134,10 @@ def _handle_sdk_command(args: argparse.Namespace) -> int:
                 agent_id=args.agent_id,
             )
             if args.json:
-                _print_json(asdict(res))
+                _print_json(asdict(add_res))
             else:
-                summary = ", ".join(f"{a.status}({a.confidence:.2f})" for a in res.actions) or "noop"
-                print(f"turn={res.turn_id} tau={res.tau:.1f}: {summary}")
+                summary = ", ".join(f"{a.status}({a.confidence:.2f})" for a in add_res.actions) or "noop"
+                print(f"turn={add_res.turn_id} tau={add_res.tau:.1f}: {summary}")
             return 0
 
         if args.cmd == "search":
@@ -158,7 +158,7 @@ def _handle_sdk_command(args: argparse.Namespace) -> int:
             return 0
 
         if args.cmd == "recall":
-            res = client.context(
+            recall_res = client.context(
                 args.query,
                 scope=args.scope,
                 budget=args.budget,
@@ -166,11 +166,11 @@ def _handle_sdk_command(args: argparse.Namespace) -> int:
                 force=args.force,
             )
             if args.json:
-                _print_json(asdict(res))
-            elif res.bypassed:
-                print(f"(bypassed by CNE gate — 0 tokens: {res.reason})")
+                _print_json(asdict(recall_res))
+            elif recall_res.bypassed:
+                print(f"(bypassed by CNE gate — 0 tokens: {recall_res.reason})")
             else:
-                print(res.context)
+                print(recall_res.context)
             return 0
 
         if args.cmd == "list":
@@ -237,8 +237,10 @@ def _handle_sdk_command(args: argparse.Namespace) -> int:
         if args.cmd == "import":
             in_path = Path(args.file).expanduser()
             snap = json.loads(in_path.read_text(encoding="utf-8"))
-            rep = client.import_data(snap, agent_id=args.agent_id)
-            _print_json(rep)
+            if not isinstance(snap, dict):
+                raise ValueError("import file must contain a JSON object")
+            import_rep = client.import_data(snap, agent_id=args.agent_id)
+            _print_json(import_rep)
             return 0
 
     return 0
@@ -396,7 +398,7 @@ def main(argv: list[str] | None = None) -> int:
             targets: list[str] | None = None
             if args.targets:
                 targets = [part.strip() for item in args.targets for part in item.split(",") if part.strip()]
-            rep = run_setup(
+            setup_rep = run_setup(
                 daemon_url=args.url,
                 db_path=db_target,
                 repo_dir=args.repo_dir,
@@ -406,16 +408,16 @@ def main(argv: list[str] | None = None) -> int:
                 probe_mcp=not args.no_probe,
             )
             if args.json:
-                _print_json(rep)
+                _print_json(setup_rep)
             else:
-                print(format_setup_report(rep, plain=args.plain))
-            return 0 if rep.get("ok") else 1
+                print(format_setup_report(setup_rep, plain=args.plain))
+            return 0 if setup_rep.get("ok") else 1
 
         if args.cmd == "switch":
             from .daemon.workflows import format_switch_report, run_switch
 
             db_target = args.sub_db if args.sub_db is not None else (None if (not db_explicit and args.db == ":memory:") else args.db)
-            rep = run_switch(
+            switch_rep = run_switch(
                 args.agent,
                 daemon_url=args.url,
                 db_path=db_target,
@@ -425,10 +427,10 @@ def main(argv: list[str] | None = None) -> int:
                 connect_target=not args.no_connect,
             )
             if args.json:
-                _print_json(rep)
+                _print_json(switch_rep)
             else:
-                print(format_switch_report(rep, plain=args.plain))
-            return 0 if rep.get("ok") else 1
+                print(format_switch_report(switch_rep, plain=args.plain))
+            return 0 if switch_rep.get("ok") else 1
 
         if args.cmd in {"add", "search", "recall", "list", "forget", "history", "explain", "export", "import"}:
             return _handle_sdk_command(args)
@@ -458,13 +460,13 @@ def main(argv: list[str] | None = None) -> int:
                 return 0
 
             if args.cmd == "nuke":
-                rep = mem.rollback_tainted(args.turn_id, dry_run=not args.yes)
-                print(json.dumps(rep.__dict__, indent=2))
+                rb_rep = mem.rollback_tainted(args.turn_id, dry_run=not args.yes)
+                print(json.dumps(rb_rep.__dict__, indent=2))
                 return 0
 
             if args.cmd == "compact":
-                rep = mem.compact(force=args.force)
-                print(json.dumps(rep.__dict__, indent=2))
+                compact_rep = mem.compact(force=args.force)
+                print(json.dumps(compact_rep.__dict__, indent=2))
                 return 0
 
             if args.cmd == "verify-archive":

@@ -160,11 +160,14 @@ def make_fastapi_dependency(
     When given a factory callable, each request gets a fresh instance closed after the
     response finishes; when given a shared instance, it stays open across requests.
     """
-    is_factory = callable(memory_or_factory) and not isinstance(memory_or_factory, ChronoMemory)
+    is_factory = not isinstance(memory_or_factory, ChronoMemory)
     should_close = is_factory if close_on_exit is None else close_on_exit
 
     def _dependency() -> Iterator[ChronoMemory]:
-        client = memory_or_factory() if is_factory else memory_or_factory
+        if isinstance(memory_or_factory, ChronoMemory):
+            client = memory_or_factory
+        else:
+            client = memory_or_factory()
         try:
             yield client
         finally:

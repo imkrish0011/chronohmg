@@ -201,7 +201,7 @@ class _HTTPBackend:
         self.timeout = timeout
 
     def _headers(self, *, agent_id: str | None = None) -> dict[str, str]:
-        h = {"Content-Type": "application/json"}
+        h: dict[str, str] = {"Content-Type": "application/json"}
         if self.auth_token:
             h["Authorization"] = f"Bearer {self.auth_token}"
         eff_agent = agent_id or self.agent_id
@@ -271,6 +271,54 @@ def _parse_str_list(raw: Any, field_name: str) -> list[str]:
     return list(raw)
 
 
+def _require_str(args: dict[str, Any], field_name: str) -> str:
+    if field_name not in args:
+        raise ValueError(f"'{field_name}' string is required")
+    val = args[field_name]
+    if not isinstance(val, str):
+        raise ValueError(f"'{field_name}' must be a string")
+    return val
+
+
+def _optional_str(args: dict[str, Any], field_name: str, default: str) -> str:
+    val = args.get(field_name)
+    if val is None:
+        return default
+    if not isinstance(val, str):
+        raise ValueError(f"'{field_name}' must be a string")
+    return val
+
+
+def _parse_non_neg_int(raw: Any, field_name: str, *, default: int | None = None) -> int | None:
+    if raw is None:
+        return default
+    if isinstance(raw, bool) or not isinstance(raw, int):
+        raise ValueError(f"'{field_name}' must be an integer >= 0")
+    if raw < 0:
+        raise ValueError(f"'{field_name}' must be >= 0")
+    return raw
+
+
+def _parse_finite_float(raw: Any, field_name: str, *, positive: bool = False) -> float:
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+        qual = " > 0" if positive else ""
+        raise ValueError(f"'{field_name}' must be a finite number{qual}")
+    val = float(raw)
+    if not math.isfinite(val) or (positive and val <= 0.0):
+        qual = " > 0" if positive else ""
+        raise ValueError(f"'{field_name}' must be a finite number{qual}")
+    return val
+
+
+def _optional_bool(args: dict[str, Any], field_name: str, default: bool) -> bool:
+    val = args.get(field_name)
+    if val is None:
+        return default
+    if not isinstance(val, bool):
+        raise ValueError(f"'{field_name}' must be a boolean")
+    return val
+
+
 class MCPServer:
     """Line-delimited JSON-RPC 2.0 MCP server backed by either HTTP daemon or embedded :class:`MemoryOS`."""
 
@@ -315,166 +363,163 @@ class MCPServer:
         """Dispatch a tool call. Returns ``(result_dict, is_error)``."""
         try:
             if name == "memory_recall":
-                raw_budget = args.get("budget")
-                if raw_budget is None:
-                    budget_val: int | None = None
-                elif isinstance(raw_budget, bool):
-                    return {"error": "'budget' must be an integer >= 0"}, True
-                else:
-                    budget_val = int(raw_budget)
-                    if budget_val < 0:
-                        return {"error": "'budget' must be >= 0"}, True
-                scope = sanitize_scope(str(args.get("scope", self.default_scope)))
-                payload = {
-                    "query": str(args["query"]),
+                query = _require_str(args, "query")
+                budget_val = _parse_non_neg_int(args.get("budget"), "budget", default=None)
+                scope = sanitize_scope(_optional_str(args, "scope", self.default_scope))
+                fmt = _optional_str(args, "fmt", "markdown")
+                force_retrieve = _optional_bool(args, "force_retrieve", False)
+                recall_payload: dict[str, Any] = {
+                    "query": query,
                     "scope": scope,
                     "budget": budget_val,
-                    "fmt": str(args.get("fmt", "markdown")),
-                    "force_retrieve": bool(args.get("force_retrieve", False)),
+                    "fmt": fmt,
+                    "force_retrieve": force_retrieve,
                     "agent_id": self.agent_id,
                 }
                 if self.http:
-                    data = self.http.post("/v1/recall", payload, agent_id=self.agent_id)
+                    recall_data = self.http.post("/v1/recall", recall_payload, agent_id=self.agent_id)
                 else:
                     assert self.mem is not None
-                    res = self.mem.recall(
-                        payload["query"],
-                        scope=payload["scope"],
+                    recall_res = self.mem.recall(
+                        query,
+                        scope=scope,
                         budget=budget_val,
-                        fmt=payload["fmt"],
-                        force_retrieve=payload["force_retrieve"],
+                        fmt=fmt,
+                        force_retrieve=force_retrieve,
                     )
                     self.tracker.record(
                         agent_id=self.agent_id,
                         op="recall",
-                        scope=payload["scope"],
-                        summary=payload["query"],
-                        tokens_used=res.tokens_used,
-                        bypassed=res.bypassed,
-                        latency_ms=res.latency_ms,
+                        scope=scope,
+                        summary=query,
+                        tokens_used=recall_res.tokens_used,
+                        bypassed=recall_res.bypassed,
+                        latency_ms=recall_res.latency_ms,
                         ok=True,
                     )
-                    data = asdict(res)
-                return data, False
+                    recall_data = asdict(recall_res)
+                return recall_data, False
 
             if name == "memory_ingest":
-                eff_agent = str(args.get("agent_id", self.agent_id)).strip() or self.agent_id
-                scope = sanitize_scope(str(args.get("scope", self.default_scope)))
-                raw_tier = str(args.get("source_tier", "explicit")).strip().lower()
+                text = _require_str(args, "text")
+                eff_agent = _optional_str(args, "agent_id", self.agent_id).strip() or self.agent_id
+                scope = sanitize_scope(_optional_str(args, "scope", self.default_scope))
+                raw_turn_id = args.get("turn_id")
+                if raw_turn_id is not None and not isinstance(raw_turn_id, str):
+                    return {"error": "'turn_id' must be a string or null"}, True
+                raw_tier = _optional_str(args, "source_tier", "explicit").strip().lower()
                 if raw_tier == "confirmed":
                     eff_tier = "explicit"
                 elif raw_tier in ("explicit", "inferred", "untrusted"):
                     eff_tier = raw_tier
                 else:
                     eff_tier = "inferred"
-                payload = {
-                    "text": str(args["text"]),
+                ingest_payload: dict[str, Any] = {
+                    "text": text,
                     "scope": scope,
-                    "turn_id": args.get("turn_id"),
+                    "turn_id": raw_turn_id,
                     "source_tier": eff_tier,
                     "agent_id": eff_agent,
                 }
                 if self.http:
-                    data = self.http.post("/v1/ingest", payload, agent_id=eff_agent)
+                    ingest_data = self.http.post("/v1/ingest", ingest_payload, agent_id=eff_agent)
                 else:
                     assert self.mem is not None
                     t0 = time.perf_counter()
-                    res = self.mem.ingest(
-                        payload["text"],
-                        turn_id=payload["turn_id"],
-                        scope=payload["scope"],
-                        source_tier=payload["source_tier"],
-                        agent_id=payload["agent_id"],
+                    ingest_res = self.mem.ingest(
+                        text,
+                        turn_id=raw_turn_id,
+                        scope=scope,
+                        source_tier=eff_tier,
+                        agent_id=eff_agent,
                     )
                     self.tracker.record(
                         agent_id=eff_agent,
                         op="ingest",
                         scope=scope,
-                        summary=payload["text"],
+                        summary=text,
                         latency_ms=(time.perf_counter() - t0) * 1000.0,
                         ok=True,
                     )
-                    data = asdict(res)
-                return data, False
+                    ingest_data = asdict(ingest_res)
+                return ingest_data, False
 
             if name == "memory_feedback":
-                raw_weight = args.get("weight", 1.0)
-                if isinstance(raw_weight, bool):
-                    return {"error": "'weight' must be a finite number > 0"}, True
-                weight = float(raw_weight)
-                if not math.isfinite(weight) or weight <= 0.0:
-                    return {"error": "'weight' must be a finite number > 0"}, True
-                payload = {
-                    "mem_id": str(args["mem_id"]),
-                    "direction": str(args["direction"]),
+                mem_id = _require_str(args, "mem_id")
+                direction = _require_str(args, "direction")
+                if direction not in ("+", "-"):
+                    return {"error": "'direction' must be '+' or '-'"}, True
+                weight = _parse_finite_float(args.get("weight", 1.0), "weight", positive=True)
+                fb_payload: dict[str, Any] = {
+                    "mem_id": mem_id,
+                    "direction": direction,
                     "weight": weight,
                     "agent_id": self.agent_id,
                 }
                 if self.http:
-                    data = self.http.post("/v1/feedback", payload, agent_id=self.agent_id)
+                    fb_data = self.http.post("/v1/feedback", fb_payload, agent_id=self.agent_id)
                 else:
                     assert self.mem is not None
                     node = self.mem.record_feedback(
-                        payload["mem_id"],
-                        payload["direction"],
-                        weight=payload["weight"],
+                        mem_id,
+                        direction,
+                        weight=weight,
                         agent_id=self.agent_id,
                     )
                     if node is None:
-                        return {"error": f"memory not found: {payload['mem_id']}"}, True
-                    data = node.to_public_dict()
-                return data, False
+                        return {"error": f"memory not found: {mem_id}"}, True
+                    fb_data = node.to_public_dict()
+                return fb_data, False
 
             if name == "memory_blame":
-                mid = str(args["mem_id"])
+                mid = _require_str(args, "mem_id")
                 if self.http:
-                    data = self.http.get(f"/v1/blame/{urllib.parse.quote(mid, safe='')}", agent_id=self.agent_id)
+                    blame_data = self.http.get(f"/v1/blame/{urllib.parse.quote(mid, safe='')}", agent_id=self.agent_id)
                 else:
                     assert self.mem is not None
                     info = self.mem.blame(mid)
                     if info is None:
                         return {"error": f"memory not found: {mid}"}, True
-                    data = asdict(info)
-                return data, False
+                    blame_data = asdict(info)
+                return blame_data, False
 
             if name == "memory_timetravel":
-                raw_tau = args["tau"]
-                if isinstance(raw_tau, bool):
-                    return {"error": "'tau' must be a finite number"}, True
-                tau = float(raw_tau)
-                if not math.isfinite(tau):
-                    return {"error": "'tau' must be a finite number"}, True
-                scope = sanitize_scope(str(args.get("scope", self.default_scope)))
+                if "tau" not in args:
+                    return {"error": "'tau' is required"}, True
+                tau = _parse_finite_float(args["tau"], "tau", positive=False)
+                scope = sanitize_scope(_optional_str(args, "scope", self.default_scope))
                 if self.http:
                     qs = urllib.parse.urlencode({"tau": tau, "scope": scope})
-                    data = self.http.get(f"/v1/timetravel?{qs}", agent_id=self.agent_id)
+                    tt_data = self.http.get(f"/v1/timetravel?{qs}", agent_id=self.agent_id)
                 else:
                     assert self.mem is not None
                     nodes = self.mem.snapshot_at(tau, scope=scope)
-                    data = {"tau": tau, "scope": scope, "nodes": [n.to_public_dict() for n in nodes]}
-                return data, False
+                    tt_data = {"tau": tau, "scope": scope, "nodes": [n.to_public_dict() for n in nodes]}
+                return tt_data, False
 
             if name == "memory_rollback":
-                payload = {
-                    "turn_id": str(args["turn_id"]),
-                    "dry_run": bool(args.get("dry_run", True)),
+                turn_id = _require_str(args, "turn_id")
+                dry_run = _optional_bool(args, "dry_run", True)
+                rb_payload: dict[str, Any] = {
+                    "turn_id": turn_id,
+                    "dry_run": dry_run,
                     "agent_id": self.agent_id,
                 }
                 if self.http:
-                    data = self.http.post("/v1/rollback", payload, agent_id=self.agent_id)
+                    rb_data = self.http.post("/v1/rollback", rb_payload, agent_id=self.agent_id)
                 else:
                     assert self.mem is not None
-                    rep = self.mem.rollback_tainted(payload["turn_id"], dry_run=payload["dry_run"])
-                    data = asdict(rep)
-                return data, False
+                    rep = self.mem.rollback_tainted(turn_id, dry_run=dry_run)
+                    rb_data = asdict(rep)
+                return rb_data, False
 
             if name == "memory_stats":
                 if self.http:
-                    data = self.http.get("/v1/stats", agent_id=self.agent_id)
+                    stats_data = self.http.get("/v1/stats", agent_id=self.agent_id)
                 else:
                     assert self.mem is not None
-                    data = self.mem.stats()
-                return data, False
+                    stats_data = self.mem.stats()
+                return stats_data, False
 
             if name == "memory_handoff_save":
                 task = args.get("task")
@@ -488,7 +533,7 @@ class MCPServer:
                 scope = sanitize_scope(raw_scope) if isinstance(raw_scope, str) and raw_scope.strip() else self.default_scope
                 raw_agent = args.get("agent_id")
                 eff_agent = raw_agent.strip() if isinstance(raw_agent, str) and raw_agent.strip() else self.agent_id
-                payload = {
+                ho_save_payload: dict[str, Any] = {
                     "task": task,
                     "summary": summary,
                     "next_steps": next_steps,
@@ -498,7 +543,7 @@ class MCPServer:
                     "agent_id": eff_agent,
                 }
                 if self.http:
-                    data = self.http.post("/v1/handoff", payload, agent_id=eff_agent)
+                    ho_save_data = self.http.post("/v1/handoff", ho_save_payload, agent_id=eff_agent)
                 else:
                     assert self.mem is not None
                     t0 = time.perf_counter()
@@ -544,19 +589,12 @@ class MCPServer:
                         latency_ms=(time.perf_counter() - t0) * 1000.0,
                         ok=True,
                     )
-                    data = {"ok": True, "checkpoint": cp, "ingest": asdict(ing_res)}
-                return data, False
+                    ho_save_data = {"ok": True, "checkpoint": cp, "ingest": asdict(ing_res)}
+                return ho_save_data, False
 
             if name == "memory_handoff_resume":
-                raw_budget = args.get("budget", 480)
-                if raw_budget is None:
-                    budget_val = 480
-                elif isinstance(raw_budget, bool):
-                    return {"error": "'budget' must be an integer >= 0"}, True
-                else:
-                    budget_val = int(raw_budget)
-                    if budget_val < 0:
-                        return {"error": "'budget' must be >= 0"}, True
+                ho_budget = _parse_non_neg_int(args.get("budget", 480), "budget", default=480)
+                assert ho_budget is not None
                 raw_scope = args.get("scope")
                 scope = sanitize_scope(raw_scope) if isinstance(raw_scope, str) and raw_scope.strip() else self.default_scope
                 raw_next = args.get("next_agent")
@@ -568,11 +606,11 @@ class MCPServer:
                     else (self.repo_cwd.strip() if isinstance(self.repo_cwd, str) and self.repo_cwd.strip() else None)
                 )
                 if self.http:
-                    params: dict[str, str | int] = {"scope": scope, "budget": budget_val, "next_agent": next_agent}
+                    params: dict[str, str | int] = {"scope": scope, "budget": ho_budget, "next_agent": next_agent}
                     if eff_cwd:
                         params["cwd"] = eff_cwd
                     qs = urllib.parse.urlencode(params)
-                    data = self.http.get(f"/v1/handoff?{qs}", agent_id=next_agent)
+                    ho_resume_data = self.http.get(f"/v1/handoff?{qs}", agent_id=next_agent)
                 else:
                     assert self.mem is not None
                     t0 = time.perf_counter()
@@ -588,23 +626,23 @@ class MCPServer:
                             )
                         except Exception:
                             pass
-                    data = self.tracker.build_handoff_packet(
+                    ho_resume_data = self.tracker.build_handoff_packet(
                         self.mem,
                         scope,
-                        budget=budget_val,
+                        budget=ho_budget,
                         next_agent=next_agent,
                     )
-                    has_cp = "yes" if data["checkpoint"] is not None else "no"
+                    has_cp = "yes" if ho_resume_data["checkpoint"] is not None else "no"
                     self.tracker.record(
                         agent_id=next_agent,
                         op="handoff_resume",
                         scope=scope,
-                        summary=f"resume rules={data['rules_count']} checkpoint={has_cp}",
-                        tokens_used=data["tokens_used"],
+                        summary=f"resume rules={ho_resume_data['rules_count']} checkpoint={has_cp}",
+                        tokens_used=ho_resume_data["tokens_used"],
                         latency_ms=(time.perf_counter() - t0) * 1000.0,
                         ok=True,
                     )
-                return data, False
+                return ho_resume_data, False
 
             return {"error": f"unknown tool: {name}"}, True
         except SecretDetectedError as exc:
@@ -641,18 +679,17 @@ class MCPServer:
         method = msg.get("method")
         req_id = msg.get("id")
         raw_params = msg.get("params")
-        params = {} if raw_params is None else raw_params
-
         # Notifications carry no id and expect no reply
         if req_id is None:
             return None
 
-        if not isinstance(params, dict):
+        if raw_params is not None and not isinstance(raw_params, dict):
             return {
                 "jsonrpc": "2.0",
                 "id": req_id,
                 "error": {"code": -32602, "message": "'params' must be an object"},
             }
+        params: dict[str, Any] = {} if raw_params is None else raw_params
 
         if method == "initialize":
             return {
@@ -674,19 +711,20 @@ class MCPServer:
         if method == "tools/call":
             name = str(params.get("name", ""))
             raw_args = params.get("arguments")
-            if raw_args is None:
-                raw_args = {}
-            if not isinstance(raw_args, dict):
+            if raw_args is not None and not isinstance(raw_args, dict):
                 return {
                     "jsonrpc": "2.0",
                     "id": req_id,
                     "error": {"code": -32602, "message": "tool 'arguments' must be an object"},
                 }
-            data, is_err = self._call_tool(name, raw_args)
-            if not is_err and name == "memory_recall" and data.get("context"):
-                text_out = data["context"]
-            elif not is_err and name == "memory_handoff_resume" and data.get("prompt"):
-                text_out = data["prompt"]
+            tool_args: dict[str, Any] = {} if raw_args is None else raw_args
+            data, is_err = self._call_tool(name, tool_args)
+            ctx_val = data.get("context")
+            prompt_val = data.get("prompt")
+            if not is_err and name == "memory_recall" and isinstance(ctx_val, str) and ctx_val:
+                text_out = ctx_val
+            elif not is_err and name == "memory_handoff_resume" and isinstance(prompt_val, str) and prompt_val:
+                text_out = prompt_val
             else:
                 text_out = json.dumps(data, indent=2)
             return {

@@ -3,16 +3,9 @@
 from __future__ import annotations
 
 import argparse
-import importlib.util
-import sys
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
-
-if importlib.util.find_spec("chronohmg") is None:
-    _local_src = Path(__file__).resolve().parent.parent / "src"
-    if (_local_src / "chronohmg").is_dir():
-        sys.path.insert(0, str(_local_src))
 
 from chronohmg.adapters import OpenAICompatClient
 

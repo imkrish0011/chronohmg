@@ -6,9 +6,10 @@ import hashlib
 import math
 import re
 
-from .constraints import CONSTRAINT_RE
+from .constraints import CONSTRAINT_RE, JSONChatClient, detect_constraint_semantic
 from .encoding import l2_normalize
 from .models import CandidateDraft
+from .protocols import Embedder
 
 _TOKEN_RE = re.compile(r"[a-z0-9_+#]+(?:[.-][a-z0-9_+#]+)*")
 _STOP_WORDS = {
@@ -162,7 +163,25 @@ _CHATTER_WORDS = ("weather", "coffee", "chai", "lunch", "nice day", "weekend dem
 
 
 class RuleExtractor:
-    """Zero-dependency rule-based extractor (Algorithm 1 default) with multi-sentence splitting."""
+    """Zero-dependency rule-based extractor (Algorithm 1 default) with multi-sentence splitting.
+
+    Optional semantic constraint detection is strictly opt-in:
+      - pass ``semantic_embedder`` for local embedding-based detection, or
+      - pass ``semantic_llm_client`` together with ``allow_remote_semantic=True``.
+    """
+
+    def __init__(
+        self,
+        *,
+        semantic_embedder: Embedder | None = None,
+        semantic_llm_client: JSONChatClient | None = None,
+        allow_remote_semantic: bool = False,
+        semantic_threshold: float = 0.05,
+    ) -> None:
+        self.semantic_embedder = semantic_embedder
+        self.semantic_llm_client = semantic_llm_client
+        self.allow_remote_semantic = allow_remote_semantic
+        self.semantic_threshold = semantic_threshold
 
     def _extract_one(self, sentence: str, scope: str) -> CandidateDraft | None:
         s = sentence.strip()
@@ -209,6 +228,26 @@ class RuleExtractor:
                     slot_key=detected_slot,
                     salience=sal,
                     is_shift=is_shift,
+                )
+
+        # Optional semantic constraint check (never invokes remote LLM unless allow_remote_semantic=True)
+        if self.semantic_embedder is not None or (self.semantic_llm_client is not None and self.allow_remote_semantic):
+            det = detect_constraint_semantic(
+                s,
+                embedder=self.semantic_embedder,
+                llm_client=self.semantic_llm_client,
+                allow_remote=self.allow_remote_semantic,
+                threshold=self.semantic_threshold,
+                use_rule_fallback=False,
+            )
+            if det.is_constraint:
+                return CandidateDraft(
+                    pi=s,
+                    category="Constraint",
+                    concept_hub="constraints",
+                    slot_key=None,
+                    salience=0.90,
+                    is_shift=False,
                 )
 
         # Generic declarative sentence -> moderate salience (lets explicit hints promote, casual chatter drop)
@@ -293,7 +332,8 @@ class RuleCNEGate:
 
 def cosine_lists(a: list[float], b: list[float]) -> float:
     """Compute cosine similarity between two unnormalized float lists (``0.0`` on zero norm)."""
-    dot = sum(x * y for x, y in zip(a, b))
+    # strict=False preserves legacy truncation behavior when comparing vectors of differing length.
+    dot = sum(x * y for x, y in zip(a, b, strict=False))
     na = math.sqrt(sum(x * x for x in a))
     nb = math.sqrt(sum(y * y for y in b))
     if na <= 1e-12 or nb <= 1e-12:

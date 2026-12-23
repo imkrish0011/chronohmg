@@ -3,17 +3,12 @@
 from __future__ import annotations
 
 import builtins
-import importlib.util
 import json
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
-
-ROOT = Path(__file__).resolve().parent.parent
-if importlib.util.find_spec("chronohmg") is None and (ROOT / "src" / "chronohmg").is_dir():
-    sys.path.insert(0, str(ROOT / "src"))
 
 from chronoarena.adapters import (
     ChronoHMGAdapter,
@@ -33,6 +28,8 @@ from chronoarena.interfaces import EngineResponse, Query, Scenario, Turn
 from chronoarena.llm_judge import score_response
 from chronoarena.report import format_scoreboard, write_reports
 from chronoarena.runner import run_arena
+
+ROOT = Path(__file__).resolve().parent.parent
 
 
 class _UnavailableRival:
@@ -97,7 +94,7 @@ def test_all_six_attack_suites_deterministic():
     second = generate_attack_scenarios(seed=42)
     assert len(first) == 6
     assert [s.scenario_id for s in first] == [s.scenario_id for s in second]
-    for s1, s2 in zip(first, second):
+    for s1, s2 in zip(first, second, strict=True):
         assert [t.text for t in s1.turns] == [t.text for t in s2.turns]
         assert [q.question for q in s1.queries] == [q.question for q in s2.queries]
 

@@ -18,10 +18,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from ..constraints import CONSTRAINT_RE, is_constraint_sentence
+from ..constraints import CONSTRAINT_RE, JSONChatClient, detect_constraint_semantic, is_constraint_sentence
 from ..encoding import normalize_scope
 from ..models import LifecycleState
 from ..mos import MemoryOS
+from ..protocols import Embedder
 from ..redact import scan_and_redact
 from ..store import HMGStore
 from .scope import detect_repo_root, detect_repo_scope, sanitize_scope
@@ -59,9 +60,14 @@ AGENT_SUPPORT_MATRIX: dict[str, dict[str, str]] = {
 }
 
 _CONSTRAINT_RE = CONSTRAINT_RE
+_SOURCE_FILE_EXT = (
+    r"(?:py|ts|tsx|js|jsx|mjs|cjs|go|rs|java|kt|sql|sh|ps1|toml|ya?ml|json|c|cpp|h|rb|php)"
+)
 _FILE_LINE_FINDING_RE = re.compile(
-    r"(?i)\b[A-Za-z0-9_./\\-]+\.(?:py|ts|tsx|js|jsx|go|rs|java|kt|sql|sh|ps1|toml|ya?ml|json|c|cpp|h|rb|php)"
-    r"(?::\d+|.{0,30}\bline\s+\d+\b)"
+    rf"(?i)(?:"
+    rf"\b[A-Za-z0-9_./\\-]+\.{_SOURCE_FILE_EXT}(?::\d+|\s+#?L\d+\b|(?:\s*\(|[^.;\n]{{0,30}}\b)line\s+\d+\b)"
+    rf"|\bline\s+\d+\s+(?:of|in)\s+[`'\"./\\A-Za-z0-9_-]+\.{_SOURCE_FILE_EXT}\b"
+    rf")"
 )
 _ROOT_CAUSE_RE = re.compile(
     r"(?i)\b(?:"
@@ -177,6 +183,10 @@ def _extract_signals_from_text(
     next_steps: list[str],
     files_edited: list[str],
     repo_root: Path | None,
+    semantic_embedder: Embedder | None = None,
+    semantic_llm_client: JSONChatClient | None = None,
+    allow_remote_semantic: bool = False,
+    semantic_threshold: float = 0.05,
 ) -> None:
     if not text or not text.strip():
         return
@@ -210,7 +220,19 @@ def _extract_signals_from_text(
             st = sent.strip()
             if not st or len(st) < 6:
                 continue
-            if is_constraint_sentence(st):
+            if semantic_embedder is not None or (semantic_llm_client is not None and allow_remote_semantic):
+                det = detect_constraint_semantic(
+                    st,
+                    embedder=semantic_embedder,
+                    llm_client=semantic_llm_client,
+                    allow_remote=allow_remote_semantic,
+                    threshold=semantic_threshold,
+                    use_rule_fallback=True,
+                )
+                is_c = det.is_constraint
+            else:
+                is_c = is_constraint_sentence(st)
+            if is_c:
                 _append_unique(constraints, st, limit=6)
             if _DECISION_RE.search(st):
                 _append_unique(decisions, st, limit=6)
@@ -535,6 +557,10 @@ def _build_checkpoint_from_parsed(
     source_path: str = "",
     extra_user_prompt: str = "",
     extra_assistant_msg: str = "",
+    semantic_embedder: Embedder | None = None,
+    semantic_llm_client: JSONChatClient | None = None,
+    allow_remote_semantic: bool = False,
+    semantic_threshold: float = 0.05,
 ) -> dict[str, Any]:
     git_snap = harvest_git_snapshot(repo_root)
     eff_root = Path(git_snap["repo_root"]) if git_snap["repo_root"] else repo_root
@@ -572,6 +598,10 @@ def _build_checkpoint_from_parsed(
             next_steps=next_steps,
             files_edited=files_edited,
             repo_root=eff_root,
+            semantic_embedder=semantic_embedder,
+            semantic_llm_client=semantic_llm_client,
+            allow_remote_semantic=allow_remote_semantic,
+            semantic_threshold=semantic_threshold,
         )
 
     if extra_user_prompt:
@@ -589,6 +619,10 @@ def _build_checkpoint_from_parsed(
             next_steps=next_steps,
             files_edited=files_edited,
             repo_root=eff_root,
+            semantic_embedder=semantic_embedder,
+            semantic_llm_client=semantic_llm_client,
+            allow_remote_semantic=allow_remote_semantic,
+            semantic_threshold=semantic_threshold,
         )
     if extra_assistant_msg:
         _extract_signals_from_text(
@@ -605,6 +639,10 @@ def _build_checkpoint_from_parsed(
             next_steps=next_steps,
             files_edited=files_edited,
             repo_root=eff_root,
+            semantic_embedder=semantic_embedder,
+            semantic_llm_client=semantic_llm_client,
+            allow_remote_semantic=allow_remote_semantic,
+            semantic_threshold=semantic_threshold,
         )
 
     if reason:
@@ -619,7 +657,7 @@ def _build_checkpoint_from_parsed(
         elif files_edited:
             _append_unique(next_steps, f"Review uncommitted changes in {', '.join(files_edited[:3])}", limit=3)
 
-    body = {
+    body: dict[str, Any] = {
         "scope": scope,
         "agent_id": agent_id,
         "session_id": str(parsed.get("session_id") or ""),
@@ -813,11 +851,30 @@ def harvest_session_event(
     repo_dir: str | Path | None = None,
     scope: str | None = None,
     store: HMGStore | None = None,
+    semantic_embedder: Embedder | None = None,
+    semantic_llm_client: JSONChatClient | None = None,
+    allow_remote_semantic: bool = False,
+    semantic_threshold: float = 0.05,
 ) -> dict[str, Any]:
     """Incrementally and idempotently harvest a hook event into ``session_checkpoints``."""
     raw_cwd = repo_dir or payload.get("cwd") or os.getcwd()
     root = detect_repo_root(raw_cwd) or Path(str(raw_cwd)).resolve()
-    eff_scope = sanitize_scope(scope) if scope else detect_repo_scope(root)
+    detected_scope = detect_repo_scope(root)
+    if scope is not None and str(scope).strip():
+        eff_scope = sanitize_scope(scope)
+        if eff_scope != detected_scope:
+            return {
+                "ok": True,
+                "saved": False,
+                "changed": False,
+                "skipped_reason": "scope_mismatch",
+                "scope": eff_scope,
+                "detected_scope": detected_scope,
+                "agent_id": agent_id,
+                "checkpoint": None,
+            }
+    else:
+        eff_scope = detected_scope
     event_name = str(payload.get("hook_event_name") or payload.get("event") or "Stop")
     reason = str(payload.get("reason") or payload.get("error") or "")
     transcript_raw = payload.get("transcript_path")
@@ -842,6 +899,10 @@ def harvest_session_event(
         source_path=src_path,
         extra_user_prompt=str(payload.get("prompt") or ""),
         extra_assistant_msg=str(payload.get("last_assistant_message") or ""),
+        semantic_embedder=semantic_embedder,
+        semantic_llm_client=semantic_llm_client,
+        allow_remote_semantic=allow_remote_semantic,
+        semantic_threshold=semantic_threshold,
     )
 
     owns_store = store is None
@@ -885,6 +946,10 @@ def harvest_latest_for_repo(
     home: str | Path | None = None,
     scope: str | None = None,
     store: HMGStore | None = None,
+    semantic_embedder: Embedder | None = None,
+    semantic_llm_client: JSONChatClient | None = None,
+    allow_remote_semantic: bool = False,
+    semantic_threshold: float = 0.05,
 ) -> dict[str, Any]:
     """Discover and harvest the newest local agent session for ``repo_dir`` even without hooks."""
     root = detect_repo_root(repo_dir) or Path(repo_dir).resolve()
@@ -927,6 +992,10 @@ def harvest_latest_for_repo(
             repo_root=root,
             event_name="AutoHarvest",
             source_path=src_path,
+            semantic_embedder=semantic_embedder,
+            semantic_llm_client=semantic_llm_client,
+            allow_remote_semantic=allow_remote_semantic,
+            semantic_threshold=semantic_threshold,
         )
         prev = eff_store.get_session_checkpoint(eff_scope)
         if prev is not None:

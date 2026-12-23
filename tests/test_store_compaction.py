@@ -67,7 +67,7 @@ def test_compaction_theorem_10_10_bit_for_bit_and_hash_chain_tamper(tmp_path: Pa
         post = [mem.recall(q, scope="repo:atlas", force_retrieve=True, tau_now=600.0) for q in queries]
 
         # Bit-for-bit Theorem 10.10 invariance!
-        for a, b in zip(pre, post):
+        for a, b in zip(pre, post, strict=True):
             assert a.context == b.context
             assert a.memory_ids == b.memory_ids
             assert a.tokens_used == b.tokens_used

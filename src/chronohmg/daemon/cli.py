@@ -357,7 +357,7 @@ def _handle_hook(args: argparse.Namespace, cfg: DaemonConfig) -> int:
                     payload_text = sys.stdin.read()
                 except (OSError, UnicodeDecodeError):
                     payload_text = ""
-            res = handle_stop(
+            stop_res = handle_stop(
                 daemon_url=url,
                 db_path=db,
                 payload_text=payload_text,
@@ -366,7 +366,7 @@ def _handle_hook(args: argparse.Namespace, cfg: DaemonConfig) -> int:
                 agent_id=agent_id,
                 token=token,
             )
-            _safe_print(json.dumps(res, ensure_ascii=False))
+            _safe_print(json.dumps(stop_res, ensure_ascii=False))
             return 0
 
         if args.hook_cmd in ("user-prompt-submit", "pre-compact", "stop-failure"):
@@ -381,18 +381,18 @@ def _handle_hook(args: argparse.Namespace, cfg: DaemonConfig) -> int:
                 "pre-compact": handle_pre_compact,
                 "stop-failure": handle_stop_failure,
             }[args.hook_cmd]
-            res = fn(db_path=db, payload_text=payload_text, cwd=args.cwd, scope=args.scope, agent_id=agent_id)
-            _safe_print(json.dumps(res, ensure_ascii=False))
+            hook_res = fn(db_path=db, payload_text=payload_text, cwd=args.cwd, scope=args.scope, agent_id=agent_id)
+            _safe_print(json.dumps(hook_res, ensure_ascii=False))
             return 0
 
         if args.hook_cmd == "post-commit":
-            res = handle_post_commit(
+            pc_res = handle_post_commit(
                 daemon_url=url,
                 db_path=db,
                 repo_dir=args.cwd,
                 token=token,
             )
-            _safe_print(json.dumps(res, ensure_ascii=False))
+            _safe_print(json.dumps(pc_res, ensure_ascii=False))
             return 0
     except Exception:
         return 0

@@ -407,7 +407,7 @@ def test_builder_custom_backend_integrations_and_synonym_recall():
     assert emb.model_id == "hash:sha256-123gram:256"
     v_doc = emb.embed_doc("Our production database is PostgreSQL.")
     v_syn = emb.embed_query("Which db do we use in prod?")
-    cos_syn = sum(a * b for a, b in zip(v_doc, v_syn))
+    cos_syn = sum(a * b for a, b in zip(v_doc, v_syn, strict=True))
     assert cos_syn > 0.25
 
     # Pluggable custom backend through MemoryBuilder

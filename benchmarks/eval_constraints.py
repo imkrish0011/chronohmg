@@ -16,16 +16,13 @@ from __future__ import annotations
 
 import argparse
 import json
-import sys
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-_ROOT = Path(__file__).resolve().parent.parent
-if (_ROOT / "src").is_dir() and str(_ROOT / "src") not in sys.path:
-    sys.path.insert(0, str(_ROOT / "src"))
-
 from chronohmg.constraints import is_constraint_sentence
+
+_ROOT = Path(__file__).resolve().parent.parent
 
 
 def _score_items(items: list[dict[str, Any]], label: str) -> dict[str, Any]:

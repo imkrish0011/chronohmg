@@ -15,13 +15,10 @@ import json
 import math
 import random
 import statistics
-import sys
 import tempfile
 import time
 from pathlib import Path
 from typing import Any
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from chronohmg import MemoryOS, SourceTier
 from chronohmg.config import ChronoConfig

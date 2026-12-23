@@ -1,6 +1,6 @@
 # Constraint Detector Evaluation Report
 
-- **Generated (UTC):** `2026-12-23T13:46:25Z`
+- **Generated (UTC):** `2026-12-23T17:28:49Z`
 
 > **Honesty Note:** Both built-in suites (`clean_holdout_40` and `messy_synthetic_36`) are **synthetic** test sets crafted to probe robustness (typos, Hinglish code-switching, debugging turns, and narrative traps). They are **not** real human coding-agent transcripts. Pass `--real-dir <path>` to evaluate your own anonymized Claude Code / Cursor / Codex `.jsonl` logs.
 

@@ -11,9 +11,11 @@ import threading
 import time
 import urllib.parse
 from pathlib import Path
+from typing import Any
 
 import pytest
 
+from chronohmg.constraints import detect_constraint_semantic
 from chronohmg.daemon.cli import main as daemon_cli_main
 from chronohmg.daemon.config import DaemonConfig
 from chronohmg.daemon.harvester import (
@@ -21,11 +23,12 @@ from chronohmg.daemon.harvester import (
     _scrub,
     build_session_brief,
     harvest_latest_for_repo,
+    harvest_session_event,
 )
 from chronohmg.daemon.hooks import handle_session_start
 from chronohmg.daemon.http_server import create_http_server
 from chronohmg.daemon.mcp_server import MCPServer
-from chronohmg.defaults import RuleExtractor
+from chronohmg.defaults import HashEmbedder, RuleExtractor
 from chronohmg.mos import MemoryOS
 from chronohmg.redact import scan_and_redact
 
@@ -427,3 +430,182 @@ def test_http_and_mcp_cap_caller_source_tier_at_explicit(tmp_path: Path) -> None
             if act.get("mem_id"):
                 node = mem.store.get_node(act["mem_id"])
                 assert node is not None and node.source_tier.value == "explicit"
+
+
+# ---------------------------------------------------------------------------
+# Follow-up release checks: MCP arg validation, varied diagnoses, semantic privacy
+# ---------------------------------------------------------------------------
+
+
+def test_mcp_rejects_invalid_argument_types(tmp_path: Path) -> None:
+    with MemoryOS(db_path=str(tmp_path / "mcp_args.db")) as mem:
+        mcp = MCPServer(mem=mem, default_scope="repo:args")
+        bad_calls: list[tuple[str, dict[str, Any]]] = [
+            ("memory_recall", {"query": 123}),
+            ("memory_recall", {"query": "ok", "budget": "bad"}),
+            ("memory_recall", {"query": "ok", "budget": True}),
+            ("memory_feedback", {"mem_id": "m1", "direction": "?"}),
+            ("memory_feedback", {"mem_id": "m1", "direction": "+", "weight": True}),
+            ("memory_timetravel", {"tau": "nope"}),
+            ("memory_rollback", {"turn_id": 42}),
+            ("memory_handoff_resume", {"budget": "480"}),
+        ]
+        for tool_name, args in bad_calls:
+            payload, is_err = mcp._call_tool(tool_name, args)
+            assert is_err, f"{tool_name}({args}) should fail validation, got {payload}"
+            assert "error" in payload
+
+
+@pytest.mark.parametrize(
+    "diagnosis",
+    [
+        "auth.py line 88 compares expiry in local time instead of UTC.",
+        "Look at line 310 of parser.rs — it panics on empty input.",
+        "On line 19 in config.yaml, timeout is set to zero.",
+        "Line 42 of api/routes.py omits the auth decorator.",
+        "middleware.js L92 forgets to await the async validator.",
+    ],
+)
+def test_varied_file_line_diagnoses_reach_resume_brief(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, diagnosis: str
+) -> None:
+    fake_home = tmp_path / "home"
+    repo = tmp_path / "diag-repo"
+    (repo / ".git").mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(fake_home))
+    monkeypatch.setenv("USERPROFILE", str(fake_home))
+
+    sess = fake_home / ".claude" / "projects" / "diag-repo" / "s1.jsonl"
+    _write_claude_session(
+        sess,
+        cwd=str(repo),
+        messages=[
+            ("user", "Investigate the failure."),
+            ("assistant", diagnosis),
+        ],
+        mtime=time.time(),
+    )
+    db_file = tmp_path / "diag.db"
+    res = harvest_latest_for_repo(repo, db_path=str(db_file), home=fake_home, scope="repo:diag-repo")
+    assert res["saved"] is True
+    with MemoryOS(db_path=str(db_file)) as mem:
+        brief = build_session_brief(mem, scope="repo:diag-repo", next_agent="cursor")
+        assert diagnosis in brief["prompt"]
+
+
+def test_semantic_constraint_detector_privacy_and_local_modes() -> None:
+    calls: list[tuple[str, str]] = []
+
+    class _FakeLLM:
+        def chat_json(self, system: str, user: str, temperature: float = 0.0) -> dict[str, Any]:
+            calls.append((system, user))
+            return {"is_constraint": True, "confidence": 0.91, "reason": "prohibition"}
+
+    fake = _FakeLLM()
+    text = "For now, treat the legacy billing export as read-only."
+
+    # Default allow_remote=False MUST NOT send transcript text to llm_client.
+    res_blocked = detect_constraint_semantic(text, llm_client=fake, allow_remote=False)
+    assert calls == []
+    assert res_blocked.mode == "rules"
+
+    # Explicit opt-in allow_remote=True allows llm_client call.
+    res_allowed = detect_constraint_semantic(text, llm_client=fake, allow_remote=True)
+    assert len(calls) == 1
+    assert calls[0][1] == text
+    assert res_allowed.mode == "semantic_llm"
+    assert res_allowed.is_constraint is True
+
+    # Local embedding mode runs without network or llm_client.
+    emb = HashEmbedder()
+    res_local = detect_constraint_semantic(
+        "Never bypass rate limiting for anonymous endpoints.",
+        embedder=emb,
+        use_rule_fallback=False,
+    )
+    assert res_local.mode == "semantic_embed"
+    assert res_local.is_constraint is True
+    assert len(calls) == 1
+
+    # Pure rules fallback when neither embedder nor remote LLM is enabled.
+    res_rule = detect_constraint_semantic("Do not run any migrations.")
+    assert res_rule.mode == "rules"
+    assert res_rule.is_constraint is True
+
+    # RuleExtractor end-to-end: privacy guard + local semantic extraction of regex miss.
+    unseen_constraint = "Please leave the GraphQL schema backward compatible for mobile apps."
+    calls.clear()
+    ext_blocked = RuleExtractor(semantic_llm_client=fake, allow_remote_semantic=False)
+    _ = ext_blocked.extract(unseen_constraint, "repo:sem")
+    assert calls == []
+
+    ext_local = RuleExtractor(semantic_embedder=emb)
+    drafts = ext_local.extract(unseen_constraint, "repo:sem")
+    assert any(d.category == "Constraint" for d in drafts)
+    assert calls == []
+
+
+def test_harvester_semantic_wiring_and_session_event_scope_guard(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[tuple[str, str]] = []
+
+    class _FakeLLM:
+        def chat_json(self, system: str, user: str, temperature: float = 0.0) -> dict[str, Any]:
+            calls.append((system, user))
+            return {"is_constraint": True, "confidence": 0.9, "reason": "compat"}
+
+    fake_home = tmp_path / "home"
+    client_a = tmp_path / "client-a"
+    (client_a / ".git").mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(fake_home))
+    monkeypatch.setenv("USERPROFILE", str(fake_home))
+
+    unseen = "Please leave the GraphQL schema backward compatible for mobile apps."
+    sess = fake_home / ".claude" / "projects" / "client-a" / "s1.jsonl"
+    _write_claude_session(
+        sess,
+        cwd=str(client_a),
+        messages=[("user", unseen)],
+        mtime=time.time(),
+    )
+    db_file = tmp_path / "sem_harvest.db"
+
+    # Cross-scope Stop hook harvest must be rejected.
+    hook_mismatch = harvest_session_event(
+        {"cwd": str(client_a), "transcript_path": str(sess), "hook_event_name": "Stop"},
+        agent_id="claude-code",
+        db_path=str(db_file),
+        repo_dir=client_a,
+        scope="repo:client-b",
+    )
+    assert hook_mismatch["saved"] is False
+    assert hook_mismatch["skipped_reason"] == "scope_mismatch"
+
+    # allow_remote_semantic=False must never send transcript text to llm_client.
+    res_blocked = harvest_latest_for_repo(
+        client_a,
+        db_path=str(db_file),
+        home=fake_home,
+        scope="repo:client-a",
+        semantic_llm_client=_FakeLLM(),
+        allow_remote_semantic=False,
+    )
+    assert res_blocked["saved"] is True
+    assert calls == []
+    assert unseen not in (res_blocked["checkpoint"]["constraints"] or [])
+
+    # Local embedding semantic mode captures the unseen constraint into the brief.
+    db_file2 = tmp_path / "sem_harvest2.db"
+    res_local = harvest_latest_for_repo(
+        client_a,
+        db_path=str(db_file2),
+        home=fake_home,
+        scope="repo:client-a",
+        semantic_embedder=HashEmbedder(),
+    )
+    assert res_local["saved"] is True
+    assert unseen in res_local["checkpoint"]["constraints"]
+    assert calls == []
+
+

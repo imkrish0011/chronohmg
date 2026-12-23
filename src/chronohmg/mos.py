@@ -1104,7 +1104,7 @@ class MemoryOS:
     ) -> tuple[str, int]:
         if fmt == "xml":
             esc_scope = html.escape(scope, quote=True)
-            body = [
+            xml_body: list[str] = [
                 f'  <fact id="{html.escape(mid, quote=True)}" '
                 f'cat="{html.escape(nodes[mid].category, quote=True)}" '
                 f'conf="{nodes[mid].confidence:.2f}" '
@@ -1114,12 +1114,12 @@ class MemoryOS:
             ]
             for s, d, t, w in edges[:6]:
                 if s in ids and d in ids:
-                    body.append(
+                    xml_body.append(
                         f'  <edge src="{html.escape(s, quote=True)}" '
                         f'dst="{html.escape(d, quote=True)}" '
                         f'type="{html.escape(t, quote=True)}" w="{w:.2f}"/>'
                     )
-            draft = "\n".join(body)
+            draft = "\n".join(xml_body)
             est = self.tokens.count(draft) + 28
             text = (
                 f'<chronohmg_context scope="{esc_scope}" used="{est}" budget="{budget}" '
@@ -1129,7 +1129,7 @@ class MemoryOS:
             return text, self.tokens.count(text)
 
         # Compact Markdown (default) with explicit untrusted-data delimiters
-        body = []
+        body: list[str] = []
         for mid in ids:
             n = nodes[mid]
             pi_out = (

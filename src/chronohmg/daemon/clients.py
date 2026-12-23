@@ -596,6 +596,7 @@ def connect_clients(
             executable=executable,
             use_python_module=True,
         )
+        entry: dict[str, Any]
         if target in ("claude_code", "claude_desktop", "cursor", "antigravity"):
             entry = {"command": cmd[0], "args": cmd[1:]}
             res = _merge_json_mcp_file(paths[target], section_key="mcpServers", entry_value=entry, dry_run=dry_run)

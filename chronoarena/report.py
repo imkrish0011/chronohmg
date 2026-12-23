@@ -281,7 +281,7 @@ def _render_scoreboard_png(results: dict[str, Any], out_path: Path) -> bool:
             hatch=hatches[e_idx % len(hatches)],
             label=f"{data['name']} ({float(data.get('overall_pass_pct', 0.0)):.1f}%)",
         )
-        for bar, val in zip(bars, values):
+        for bar, val in zip(bars, values, strict=True):
             ax.text(
                 bar.get_x() + bar.get_width() / 2.0,
                 min(val + 1.5, 102.5),

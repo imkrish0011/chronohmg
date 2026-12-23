@@ -42,7 +42,7 @@ def test_hash_embedder_determinism_and_blob_packing():
     blob_f32 = pack_vector(v1, "float32")
     assert len(blob_f32) == 2 + 128 * 4
     back_f32 = unpack_vector(blob_f32)
-    assert max(abs(x - y) for x, y in zip(v1, back_f32)) < 1e-6
+    assert max(abs(x - y) for x, y in zip(v1, back_f32, strict=True)) < 1e-6
 
     # int8 quantization compactness & low error
     blob_i8 = pack_vector(v1, "int8")

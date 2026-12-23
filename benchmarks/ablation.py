@@ -15,19 +15,12 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import json
-import sys
 import time
 from collections.abc import Callable
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
-
-_ROOT = Path(__file__).resolve().parent.parent
-if str(_ROOT) not in sys.path:
-    sys.path.insert(0, str(_ROOT))
-if (_ROOT / "src").is_dir() and str(_ROOT / "src") not in sys.path:
-    sys.path.insert(0, str(_ROOT / "src"))
 
 import chronohmg.mos as _mos_mod
 from chronoarena.adapters import ChronoHMGAdapter
@@ -41,6 +34,8 @@ from chronoarena.interfaces import Scenario
 from chronoarena.runner import run_arena
 from chronohmg import ChronoConfig
 from chronohmg.models import ConflictOutcome
+
+_ROOT = Path(__file__).resolve().parent.parent
 
 
 class _AlwaysRetrieveGate:
