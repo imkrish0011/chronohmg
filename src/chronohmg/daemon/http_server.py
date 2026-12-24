@@ -270,6 +270,8 @@ class _ChronoHandler(BaseHTTPRequestHandler):
             for k, v in extra_headers.items():
                 self.send_header(k, v)
         if close_connection:
+            if not getattr(self, "_body_consumed", False) and self.command in ("POST", "PUT", "PATCH", "DELETE"):
+                self._drain_unread_buffered()
             self.send_header("Connection", "close")
             self.close_connection = True
         self.end_headers()
@@ -421,21 +423,28 @@ class _ChronoHandler(BaseHTTPRequestHandler):
             except OSError:
                 pass
 
+    def _drain_unread_buffered(self, cap_bytes: int = 65_536) -> None:
+        """Short-timeout drain of already-sent request bytes to avoid TCP RST on early error close."""
+        if not (self.headers.get("Transfer-Encoding") or self.headers.get("Content-Length")):
+            return
+        prev_timeout = self.connection.gettimeout()
+        try:
+            self.connection.settimeout(0.05)
+            if hasattr(self.rfile, "read1"):
+                self.rfile.read1(cap_bytes)
+        except OSError:
+            pass
+        finally:
+            try:
+                self.connection.settimeout(prev_timeout)
+            except OSError:
+                pass
+        self._body_consumed = True
+
     def _read_json_body(self) -> tuple[dict[str, Any] | None, tuple[int, dict[str, Any]] | None, bool]:
         te = self.headers.get("Transfer-Encoding")
         if te and te.strip().lower() != "identity":
-            prev_timeout = self.connection.gettimeout()
-            try:
-                self.connection.settimeout(0.05)
-                if hasattr(self.rfile, "read1"):
-                    self.rfile.read1(65_536)
-            except OSError:
-                pass
-            finally:
-                try:
-                    self.connection.settimeout(prev_timeout)
-                except OSError:
-                    pass
+            self._drain_unread_buffered()
             return (
                 None,
                 (HTTPStatus.BAD_REQUEST, {"error": "unsupported Transfer-Encoding; send Content-Length"}),
@@ -443,6 +452,7 @@ class _ChronoHandler(BaseHTTPRequestHandler):
             )
         raw_len = self.headers.get("Content-Length")
         if raw_len is None:
+            self._body_consumed = True
             return {}, None, False
         try:
             length = int(raw_len)
@@ -453,6 +463,7 @@ class _ChronoHandler(BaseHTTPRequestHandler):
         if length > self.runtime.cfg.max_request_bytes:
             cap = max(4 * self.runtime.cfg.max_request_bytes, 4_194_304)
             self._drain_discard(length, cap)
+            self._body_consumed = True
             return (
                 None,
                 (
@@ -462,8 +473,10 @@ class _ChronoHandler(BaseHTTPRequestHandler):
                 True,
             )
         if length == 0:
+            self._body_consumed = True
             return {}, None, False
         raw = self.rfile.read(length)
+        self._body_consumed = True
         if len(raw) < length:
             return None, (HTTPStatus.BAD_REQUEST, {"error": "incomplete request body"}), True
         try:
@@ -731,6 +744,7 @@ class _ChronoHandler(BaseHTTPRequestHandler):
 
     def do_DELETE(self) -> None:  # noqa: N802
         """Handle authenticated DELETE endpoints (``/v1/nodes/<mem_id>``)."""
+        self._body_consumed = False
         if not self._check_request_security(require_json=False):
             return
         kind = self._auth_kind()
@@ -759,6 +773,7 @@ class _ChronoHandler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:  # noqa: N802
         """Handle authenticated JSON POST endpoints (auth/session, ingest, recall, feedback, handoff, sync)."""
+        self._body_consumed = False
         if not self._check_request_security(require_json=True):
             return
         path = urlparse(self.path).path
