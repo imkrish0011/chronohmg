@@ -10,7 +10,7 @@ from __future__ import annotations
 import html
 
 
-def render_brain_ui(*, version: str = "0.7.0") -> str:
+def render_brain_ui(*, version: str = "0.7.5") -> str:
     """Return the complete self-contained HTML5 ChronoHMG Brain Control Center.
 
     Args:
@@ -3772,7 +3772,7 @@ _TEMPLATE = r"""<!DOCTYPE html>
     var d = state.stats.daemon || {};
     var fp = state.stats.footprint || {};
     box.textContent = [
-      'ChronoHMG v' + (d.version || '0.7.0'),
+      'ChronoHMG v' + (d.version || '0.7.5'),
       'Endpoint : http://' + (d.host || '127.0.0.1') + ':' + (d.port || 7437),
       'Database : ' + (d.db_path || ''),
       'Footprint: ' + fmtBytes(fp.total_bytes || 0) + ' total (' + fmtBytes(fp.db_bytes || 0) + ' DB, ' + fmtBytes(fp.wal_bytes || 0) + ' WAL, ' + fmtBytes(fp.cold_bytes || 0) + ' archive)',

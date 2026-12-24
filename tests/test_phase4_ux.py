@@ -163,7 +163,7 @@ def test_cli_setup_and_switch_help_and_dry_run(tmp_path: Path, capsys: pytest.Ca
 
 
 def test_ui_has_live_task_card_edit_delete_undo_and_no_unsafe_patterns():
-    html = render_brain_ui(version="0.7.0")
+    html = render_brain_ui(version="0.7.5")
     assert "Where did I leave off?" in html
     assert "ho-constraints" in html
     assert "ho-decisions" in html
@@ -240,6 +240,6 @@ def test_readme_covers_quickstart_matrix_security_and_migration():
     assert "unsupported" in txt.lower()
     assert "claude-desktop" in txt.lower()
     assert "daemon.token" in txt
-    assert "0.7.0" in txt
+    assert "0.7.5" in txt
     assert "v0.6.0" in txt
     assert "migration" in txt.lower() or "breaking" in txt.lower()

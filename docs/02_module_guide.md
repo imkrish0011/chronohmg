@@ -1,6 +1,6 @@
 # 02. Module-by-Module Code Guide
 
-This guide answers **exactly which file, class, and function does what** across the entire repository (`17` source files, **`4,160` lines** in `v0.2.0`).
+This guide answers **exactly which file, class, and function does what** across the core kernel (originally mapped at `17` source files / `4,160` lines in `v0.2.0`; current release is **`v0.7.5`**).
 
 ---
 
@@ -8,7 +8,7 @@ This guide answers **exactly which file, class, and function does what** across 
 
 | File | Lines | Layer | What It Is For |
 |------|------:|-------|----------------|
-| [`__init__.py`](../src/chronohmg/__init__.py) | 66 | Public API | Re-exports all curated symbols (`MemoryOS`, `ChronoConfig`, models, enums, reports, errors, protocols), defines `__version__ = "0.2.0"`, and attaches `logging.NullHandler()` to the `chronohmg` logger. |
+| [`__init__.py`](../src/chronohmg/__init__.py) | 95 | Public API | Re-exports all curated symbols (`MemoryOS`, `ChronoConfig`, models, enums, reports, errors, protocols), defines `__version__ = "0.7.5"`, and attaches `logging.NullHandler()` to the `chronohmg` logger. |
 | [`__main__.py`](../src/chronohmg/__main__.py) | 6 | CLI Entry | Lets users invoke `python -m chronohmg <cmd>` without relying on script-path setup. |
 | [`py.typed`](../src/chronohmg/py.typed) | 0 | Typing | Empty PEP 561 marker telling `mypy`, `pyright`, and IDEs that `chronohmg` ships complete inline type annotations. |
 | [`config.py`](../src/chronohmg/config.py) | 157 | Pure | `ChronoConfig` dataclass holding every hyperparameter (importance weights, Beta priors, retrieval decay, knapsack penalties, compaction window, feature flags, security flags), plus `validate()`, `from_file()` (JSON/TOML), and `with_env_overrides()` (`CHRONOHMG_*`). |

@@ -6,16 +6,22 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 
 ## [Unreleased]
 
+## [0.7.5] - 2026-12-24
+
 ### Added
 - **Active transition canonicalization (`encoding.py`, `config.py`, `mos.py`)**: Added grammar-driven `canonicalize_active_transition()` gated by `ChronoConfig.canonicalize_active_transitions` (default `True`) so superseding memories project current-state clauses during prompt serialization while keeping verbatim raw text stored in SQLite for provenance and auditing. Fixed all 5 stale-value failures on ChronoArena `builtin-locomo-style` and `builtin-longmemeval-style` slices (`82.1%` → **`96.4%`**, `27/28`; `100.0%` on both builtin suites).
 - **Ablation & embedder comparison (`benchmarks/ablation.py`)**: Single-command ablation toggling off Beta confidence, CNE bypass, conflict detection, submodular knapsack, active transition canonicalization, and scoped forks one at a time, plus honest auto-detection (`SKIPPED (not installed)` when absent) for `fastembed` and `sentence-transformers`. Generates `reports/ablation_report.md` and `reports/ablation_results.json`.
 - **Real public benchmark wrapper (`benchmarks/run_real_benchmarks.py`)**: Environment checker (`--check`) and runner wrapping `chronoarena` for official downloaded LoCoMo/LongMemEval corpora, optional rivals (`mem0ai`, `graphiti-core`/`zep-python`), dense embedders, and OpenAI-compatible LLM judging with zero fabricated scores.
 - **Messy coding-session constraint evaluation (`benchmarks/eval_constraints.py`, `tests/fixtures/constraint_holdout_messy.json`)**: Adds 36 honestly labeled synthetic messy utterances (typos, Hinglish code-switching, debugging turns, narrative traps) plus optional `--real-dir <path>` scanning for anonymized `.jsonl` coding-agent transcripts, reporting Precision, Recall, FPR, F1, and exact FP/FN failure modes (`reports/constraint_eval_report.md`).
 - **Interactive Time-Travel & Rollback Diff view in `/ui` (`web_ui.py`)**: Added the **Time-Travel** view (keyboard shortcut `6`) with a logical-clock `τ` slider (`GET /v1/timetravel`), clickable event ticks, **Load Demo Scenario** button, two-column **Purged (tainted)** vs. **Restored (prior truth)** dry-run diff + **Confirm Rollback** (`POST /v1/rollback`), and clickable **Provenance & Conflict Chain** inspector (`GET /v1/blame/<id>`).
+- **Opt-in semantic constraint detection (`constraints.py`, `defaults.py`, `daemon/harvester.py`)**: Added `detect_constraint_semantic()` and `semantic_client_from_env()` gated strictly behind `CHRONOHMG_SEMANTIC_CONSTRAINTS=llm` (off by default, secret-redacted before sending, bounded call budget via `_BudgetedClient`, zero network calls unless explicitly enabled). Includes 40 unseen evaluation sentences (`tests/fixtures/constraint_unseen_40.json`) and switch tests (`tests/test_semantic_switch.py`).
 
 ### Fixed
+- **Loopback-only exposure**: Removed the `0.0.0.0` proxy (`server.mjs` and `package.json`) so nothing in the repository exposes `chronohmgd` beyond loopback.
 - **HTTP `401`/`403` socket reset race (`daemon/http_server.py`)**: Drain bounded unread `POST` bodies before closing connections on unauthorized/forbidden responses so clients receive clean HTTP status codes instead of `ConnectionResetError`.
-- **Control Center documentation & UI polish**: Updated `README.md`, `docs/README.md`, `docs/06_testing_and_benchmarks.md`, and `docs/08_chronoarena.md` with measured results and honest scope notes; updated sidebar shortcut hint to `1–6`.
+- **Unlabelled file+line diagnoses & scope guard (`daemon/harvester.py`)**: Preserve assistant findings naming a file and line (e.g., `"auth.py line 88 compares expiry in local time instead of UTC."`) in resume briefs, and reject mismatched explicit hook scopes (`scope_mismatch`).
+- **Typing & lint hardening (`daemon/mcp_server.py`, `daemon/http_server.py`, `cli.py`, `daemon/cli.py`, `integrations.py`, `daemon/clients.py`, `mos.py`, `demo_ui.py`, `encoding.py`, `config.py`, `async_client.py`, `benchmarks/`)**: Added runtime argument validators and `dict[str, Any]` annotations in the MCP server, split reused result variables, fixed factory/annotation typing, bound loop variables in `benchmarks/stress_suite.py`, added `strict=` to `zip()` calls, and cleaned imports and benchmark script entry points.
+- **Control Center documentation & UI polish**: Bumped package, UI, and documentation references to `v0.7.5`; updated `README.md`, `SECURITY.md`, `docs/`, and sidebar shortcut hint to `1–6`.
 
 ## [0.7.0] - 2026-12-22
 

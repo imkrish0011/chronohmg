@@ -1,7 +1,7 @@
 # ChronoHMG (`chronohmg`)
 
 [![CI](https://github.com/imkrish0011/chronohmg/actions/workflows/ci.yml/badge.svg)](https://github.com/imkrish0011/chronohmg/actions/workflows/ci.yml)
-[![Version: 0.7.0](https://img.shields.io/badge/version-0.7.0-FF5D1F.svg)](pyproject.toml)
+[![Version: 0.7.5](https://img.shields.io/badge/version-0.7.5-FF5D1F.svg)](pyproject.toml)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](pyproject.toml)
 [![Dependencies: Zero](https://img.shields.io/badge/dependencies-zero%20(stdlib)-brightgreen.svg)](pyproject.toml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-black.svg)](LICENSE)
@@ -121,7 +121,7 @@ Matches `AGENT_SUPPORT_MATRIX` in [`src/chronohmg/daemon/harvester.py`](src/chro
 
 ---
 
-## Security (`v0.7.0`)
+## Security (`v0.7.5`)
 
 `chronohmgd` is locked down by default for local single-user safety:
 
@@ -169,7 +169,7 @@ pip install -e ".[dev]"             # pytest, ruff, mypy, matplotlib, build
 
 ---
 
-## Honest Benchmarks (`v0.7.0`)
+## Honest Benchmarks (`v0.7.5`)
 
 All benchmark inputs go through the **real `RuleExtractor`** (zero hand-set `CandidateDraft` salience, zero manual `mem.link` edges), and all baselines receive **identical scope filtering** (`scopes_compatible(..., strict=True)`). Reproduced by `python benchmarks/stress_suite.py` and `python benchmarks/handoff_eval.py`.
 

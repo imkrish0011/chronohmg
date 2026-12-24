@@ -1,4 +1,4 @@
-# 09. High-Level Python SDK (`ChronoMemory` — `v0.6.0`)
+# 09. High-Level Python SDK (`ChronoMemory` — `v0.7.5`)
 
 `ChronoMemory` is ChronoHMG's developer-facing Python SDK — designed for drop-in **Mem0-style simplicity**, **MemGPT/Letta-style self-editing agent tools**, fluent **`MemoryBuilder`** configuration, pluggable **`MemoryBackend`** storage, **zero-dependency framework adapters**, and **full remote HTTP parity** with `chronohmgd`.
 
@@ -119,7 +119,7 @@ async with MemoryBuilder().in_memory().build_async() as mem:
 
 ---
 
-## Unified `chronohmg` CLI (`v0.6.0`)
+## Unified `chronohmg` CLI (`v0.6.0+`)
 
 One CLI handles both SDK memory operations and `chronohmgd` daemon control:
 

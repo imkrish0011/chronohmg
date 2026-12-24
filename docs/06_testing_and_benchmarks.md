@@ -115,9 +115,9 @@ Result at `5,000` turns: **`344.51 ms` → `38.84 ms` (`8.9×` faster than `v0.1
 
 ---
 
-## 4. `v0.7.0` Evaluation Additions (Current Repo State)
+## 4. `v0.7.5` Evaluation Additions (Current Repo State)
 
-The historical tables above preserve the `v0.2.0` baseline. The current repository runs **159 tests across 20 files** (`tests/test_*.py`, covering security hardening, zero-token handoff, release hardening, Connected Brain `/ui`, ChronoArena, and the kernel invariants) plus three new evaluation scripts:
+The historical tables above preserve the `v0.2.0` baseline. The current repository runs **170 tests across 21 files** (`tests/test_*.py`, covering security hardening, zero-token handoff, release hardening, opt-in semantic constraints, Connected Brain `/ui`, ChronoArena, and the kernel invariants) plus three new evaluation scripts:
 
 | Script | Output | Purpose |
 |---|---|---|

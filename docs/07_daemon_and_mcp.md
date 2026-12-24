@@ -1,4 +1,4 @@
-# 07. Connect Your Brain — `chronohmgd` Daemon, MCP, Handoffs & Local Console (`v0.4.0`)
+# 07. Connect Your Brain — `chronohmgd` Daemon, MCP, Handoffs & Local Console (`v0.7.5`)
 
 `chronohmgd` turns `chronohmg` into a **shared, zero-dependency local Memory Kernel OS daemon** (pure Python 3.10+ stdlib — no external runtime packages, no cloud account, no external CDNs).
 

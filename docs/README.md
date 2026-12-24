@@ -1,6 +1,6 @@
 # `chronohmg` Documentation Hub
 
-Welcome to the complete technical documentation for **`chronohmg` v0.7.0** — a zero-dependency, pure-Python implementation of the **ChronoHMG** Memory Operating System, Connected Brain daemon, MCP bridge, and reproducible evaluation suite.
+Welcome to the complete technical documentation for **`chronohmg` v0.7.5** — a zero-dependency, pure-Python implementation of the **ChronoHMG** Memory Operating System, Connected Brain daemon, MCP bridge, and reproducible evaluation suite.
 
 ## Reading Map (Choose Your Path)
 
@@ -10,7 +10,7 @@ Welcome to the complete technical documentation for **`chronohmg` v0.7.0** — a
 | **Developer / Contributor** (want to know which file does what) | [02. Module Guide](02_module_guide.md) | [01. Architecture](01_architecture.md) → [CONTRIBUTING.md](../CONTRIBUTING.md) |
 | **Researcher / Viva Examiner** (tracing paper equations, ablations & failures) | [05. Math & Algorithms](05_math_and_algorithms.md) | [08. ChronoArena](08_chronoarena.md) → [06. Testing & Benchmarks](06_testing_and_benchmarks.md) |
 | **Live Demo / Control Center** (Time-Travel `τ` slider & rollback diff) | [07. Daemon & MCP](07_daemon_and_mcp.md) | Open `http://127.0.0.1:7437/ui` → **Time-Travel** (`6`) |
-| **Print Reader** (offline B&W baseline overview) | [16-Page B&W Report (PDF)](ChronoHMG_Library_Build_and_Test_Report_BW.pdf) | *(Baseline v0.1.0 edition; Markdown docs cover v0.7.0)* |
+| **Print Reader** (offline B&W baseline overview) | [16-Page B&W Report (PDF)](ChronoHMG_Library_Build_and_Test_Report_BW.pdf) | *(Baseline v0.1.0 edition; Markdown docs cover v0.7.5)* |
 
 ## Complete Documentation Index
 

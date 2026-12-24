@@ -1,4 +1,4 @@
-"""Honest end-to-end benchmark suite for ChronoHMG v0.7.0.
+"""Honest end-to-end benchmark suite for ChronoHMG v0.7.5.
 
 Methodology:
 - Every single input passes through the REAL ``RuleExtractor`` (zero hand-set

@@ -48,7 +48,7 @@ from .tools import MemorySession, build_tool_schemas, dispatch_tool
 # Standard Python library convention: never emit unconfigured logs.
 logging.getLogger("chronohmg").addHandler(logging.NullHandler())
 
-__version__ = "0.7.0"
+__version__ = "0.7.5"
 
 __all__ = [
     "__version__",

@@ -1,6 +1,6 @@
 # 03. Complete API Reference
 
-Every public class, method, parameter, default, enum, exception, and protocol in **`chronohmg` v0.2.0** is documented below verbatim from source.
+Every core kernel class, method, parameter, default, enum, exception, and protocol in **`chronohmg` v0.7.5** is documented below (see [09. Python SDK](09_python_sdk.md) and [07. Daemon & MCP](07_daemon_and_mcp.md) for SDK and daemon APIs).
 
 ---
 
