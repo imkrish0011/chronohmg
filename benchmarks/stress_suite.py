@@ -236,9 +236,9 @@ def suite_1_comparative_honest(n_users: int = 30, budget: int = 640) -> dict[str
                     sc_st["scope_tot"] += 1
 
             for bname, fn in [
-                ("flat_rag", lambda _q=qtxt, _s=qscope, _t=t, _b=budget: flat.query(_q, _s, _t, _b)),
-                ("recency_rag", lambda _q=qtxt, _s=qscope, _t=t, _b=budget: rec.query(_q, _s, _t, _b)),
-                ("naive_ow", lambda _q=qtxt, _s=qscope, _b=budget: now.query(_q, _s, _b)),
+                ("flat_rag", lambda _q=qtxt, _s=qscope, _t=t, _b=budget, _f=flat: _f.query(_q, _s, _t, _b)),
+                ("recency_rag", lambda _q=qtxt, _s=qscope, _t=t, _b=budget, _r=rec: _r.query(_q, _s, _t, _b)),
+                ("naive_ow", lambda _q=qtxt, _s=qscope, _b=budget, _n=now: _n.query(_q, _s, _b)),
             ]:
                 t0 = time.perf_counter()
                 btxt, btok = fn()

@@ -279,6 +279,13 @@ PYTHONPATH=src:. python3 benchmarks/eval_constraints.py --real-dir data/real_ses
 
 ---
 
+### Optional: semantic constraint detection
+Off by default. Set `CHRONOHMG_SEMANTIC_CONSTRAINTS=llm` to have sentences the built-in rules miss
+classified by an OpenAI-compatible model (`LLM_BASE_URL`, default local Ollama; `LLM_MODEL`; `LLM_API_KEY`).
+Text is secret-redacted first. If `LLM_BASE_URL` points to a remote service, that text leaves your machine.
+
+---
+
 ## License
 
 Released under the [MIT License](LICENSE) — © 2026 Krish Sharma.

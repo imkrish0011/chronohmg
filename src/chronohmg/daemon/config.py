@@ -82,7 +82,7 @@ class DaemonConfig:
         return f"http://{host}:{self.port}"
 
     @classmethod
-    def from_file(cls, path: str | Path, *, validate: bool = True) -> "DaemonConfig":
+    def from_file(cls, path: str | Path, *, validate: bool = True) -> DaemonConfig:
         """Load daemon settings from a JSON file (defaults if missing), validating by default."""
         p = Path(path).expanduser()
         if not p.exists():
@@ -99,7 +99,7 @@ class DaemonConfig:
             cfg.validate()
         return cfg
 
-    def with_env_overrides(self, prefix: str = "CHRONOHMGD_", *, validate: bool = True) -> "DaemonConfig":
+    def with_env_overrides(self, prefix: str = "CHRONOHMGD_", *, validate: bool = True) -> DaemonConfig:
         """Return a copy with ``{prefix}{FIELD}`` environment overrides applied."""
         data: dict[str, Any] = {f.name: getattr(self, f.name) for f in fields(self)}
         for f in fields(self):

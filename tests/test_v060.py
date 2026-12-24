@@ -16,6 +16,7 @@ import pytest
 from chronohmg import (
     AsyncChronoMemory,
     ChronoMemory,
+    CompactReport,
     IngestAction,
     IngestResult,
     LangChainMemoryAdapter,
@@ -24,7 +25,6 @@ from chronohmg import (
     MemoryNode,
     RecallResult,
     RollbackReport,
-    CompactReport,
     SecretDetectedError,
     make_async_fastapi_dependency,
     make_fastapi_dependency,

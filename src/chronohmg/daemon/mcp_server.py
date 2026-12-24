@@ -742,7 +742,7 @@ class MCPServer:
         if method == "resources/read":
             uri = str(params.get("uri", ""))
             try:
-                data, err = self._read_resource(uri)
+                res_data, err = self._read_resource(uri)
             except ChronoHMGError as exc:
                 return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32000, "message": str(exc)}}
             if err is not None:
@@ -752,7 +752,7 @@ class MCPServer:
                 "id": req_id,
                 "result": {
                     "contents": [
-                        {"uri": uri, "mimeType": "application/json", "text": json.dumps(data, indent=2)}
+                        {"uri": uri, "mimeType": "application/json", "text": json.dumps(res_data, indent=2)}
                     ]
                 },
             }

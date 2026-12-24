@@ -13,6 +13,7 @@ import os
 import re
 import sys
 import time
+from collections.abc import Callable
 from typing import Any, TextIO
 
 from . import __version__
@@ -161,7 +162,7 @@ def _bar(
     width: int,
     use_unicode: bool,
     pal: _Palette,
-    color_fn: Any,
+    color_fn: Callable[[str], str],
 ) -> str:
     clamped = max(0.0, min(1.0, ratio))
     filled = int(round(clamped * width))

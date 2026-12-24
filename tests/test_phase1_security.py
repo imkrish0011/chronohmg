@@ -7,8 +7,6 @@ import json
 import threading
 from pathlib import Path
 
-import pytest
-
 from chronohmg import MemoryOS
 from chronohmg.daemon.config import DaemonConfig
 from chronohmg.daemon.http_server import create_http_server

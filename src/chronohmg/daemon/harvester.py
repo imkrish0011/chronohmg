@@ -18,7 +18,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from ..constraints import CONSTRAINT_RE, JSONChatClient, detect_constraint_semantic, is_constraint_sentence
+from ..constraints import (
+    CONSTRAINT_RE,
+    JSONChatClient,
+    detect_constraint_semantic,
+    is_constraint_sentence,
+    semantic_client_from_env,
+)
 from ..encoding import normalize_scope
 from ..models import LifecycleState
 from ..mos import MemoryOS
@@ -220,7 +226,8 @@ def _extract_signals_from_text(
             st = sent.strip()
             if not st or len(st) < 6:
                 continue
-            if semantic_embedder is not None or (semantic_llm_client is not None and allow_remote_semantic):
+            is_c = is_constraint_sentence(st)
+            if not is_c and (semantic_embedder is not None or (semantic_llm_client is not None and allow_remote_semantic)):
                 det = detect_constraint_semantic(
                     st,
                     embedder=semantic_embedder,
@@ -230,8 +237,6 @@ def _extract_signals_from_text(
                     use_rule_fallback=True,
                 )
                 is_c = det.is_constraint
-            else:
-                is_c = is_constraint_sentence(st)
             if is_c:
                 _append_unique(constraints, st, limit=6)
             if _DECISION_RE.search(st):
@@ -567,6 +572,10 @@ def _build_checkpoint_from_parsed(
 
     goal_box: dict[str, str] = {"goal": ""}
     latest_requests: list[str] = []
+    # Runs only on the one session already selected for this repo.
+    if semantic_llm_client is None:
+        semantic_llm_client = semantic_client_from_env()
+        allow_remote_semantic = semantic_llm_client is not None
     constraints: list[str] = []
     decisions: list[str] = []
     files_edited: list[str] = list(git_snap["files_edited"])
@@ -832,9 +841,9 @@ def discover_latest_session(
             )
     for oc_db in oc_paths:
         if oc_db.is_file():
-            parsed, status = parse_opencode_db(oc_db, repo_dir=root)
-            if status == "ok" and parsed is not None:
-                candidates.append((parsed["ts"], "opencode", parsed, str(oc_db)))
+            oc_parsed, status = parse_opencode_db(oc_db, repo_dir=root)
+            if status == "ok" and oc_parsed is not None:
+                candidates.append((oc_parsed["ts"], "opencode", oc_parsed, str(oc_db)))
 
     if not candidates:
         return None

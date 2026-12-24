@@ -28,7 +28,8 @@ import pytest
 from chronohmg import MemoryOS
 from chronohmg.config import ChronoConfig
 from chronohmg.daemon import DaemonConfig, MCPServer, create_http_server
-from chronohmg.daemon.cli import build_ide_configs, main as daemon_main
+from chronohmg.daemon.cli import build_ide_configs
+from chronohmg.daemon.cli import main as daemon_main
 from chronohmg.daemon.clients import (
     CODEX_BLOCK_END,
     CODEX_BLOCK_START,

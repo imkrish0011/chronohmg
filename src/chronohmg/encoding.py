@@ -82,13 +82,13 @@ def normalize_concept_hub(raw_hub: str | None, category: str) -> str:
 
 def make_memory_id(norm_pi: str, scope: str, tau_obs: float) -> str:
     """Generate deterministic ``mem_<sha256[:12]>`` ID from proposition, scope, and clock."""
-    payload = f"{norm_pi.lower()}|{scope.lower()}|{tau_obs:.4f}".encode("utf-8")
+    payload = f"{norm_pi.lower()}|{scope.lower()}|{tau_obs:.4f}".encode()
     return "mem_" + hashlib.sha256(payload).hexdigest()[:12]
 
 
 def make_hub_id(scope: str, concept_slug: str) -> str:
     """Generate deterministic ``hub_<sha256[:10]>`` ID for an L=1 concept hub."""
-    raw = f"hub|{scope.lower()}|{concept_slug.lower()}".encode("utf-8")
+    raw = f"hub|{scope.lower()}|{concept_slug.lower()}".encode()
     return "hub_" + hashlib.sha256(raw).hexdigest()[:10]
 
 

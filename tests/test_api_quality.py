@@ -5,7 +5,6 @@ from __future__ import annotations
 import ast
 import io
 import json
-import tomllib
 import urllib.error
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -25,6 +24,7 @@ SRC_PKG = ROOT / "src" / "chronohmg"
 
 def test_py_typed_marker_and_version_sync():
     assert (SRC_PKG / "py.typed").exists()
+    tomllib = pytest.importorskip("tomllib")  # stdlib from Python 3.11
     pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     assert chronohmg.__version__ == pyproject["project"]["version"]
 
@@ -139,7 +139,7 @@ def test_recall_orders_results_by_utility_not_shortest_token_cost():
 
 
 class _FakeHTTPResp(io.BytesIO):
-    def __enter__(self) -> "_FakeHTTPResp":
+    def __enter__(self) -> _FakeHTTPResp:
         return self
 
     def __exit__(self, *_exc: object) -> None:

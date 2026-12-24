@@ -109,7 +109,7 @@ class ChronoConfig:
             raise ValueError("replace_eps must be in (0, 0.1)")
 
     @classmethod
-    def from_file(cls, path: str | Path) -> "ChronoConfig":
+    def from_file(cls, path: str | Path) -> ChronoConfig:
         """Load and validate configuration from a JSON or TOML file (defaults if missing)."""
         p = Path(path)
         if not p.exists():
@@ -138,7 +138,7 @@ class ChronoConfig:
         cfg.validate()
         return cfg
 
-    def with_env_overrides(self, prefix: str = "CHRONOHMG_") -> "ChronoConfig":
+    def with_env_overrides(self, prefix: str = "CHRONOHMG_") -> ChronoConfig:
         """Return a validated copy with matching ``{prefix}{FIELD}`` environment overrides applied."""
         data = {f.name: getattr(self, f.name) for f in fields(self)}
         for f in fields(self):

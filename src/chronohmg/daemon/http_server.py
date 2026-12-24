@@ -232,7 +232,8 @@ class _ChronoHandler(BaseHTTPRequestHandler):
     @property
     def runtime(self) -> DaemonRuntime:
         """Return the shared :class:`DaemonRuntime` attached to the HTTP server."""
-        return self.server.runtime  # type: ignore[attr-defined]
+        runtime: DaemonRuntime = self.server.runtime  # type: ignore[attr-defined]
+        return runtime
 
     def _resolve_agent_id(
         self,
@@ -293,7 +294,7 @@ class _ChronoHandler(BaseHTTPRequestHandler):
         self.end_headers()
 
         def _emit(event_name: str, data: dict[str, Any]) -> bool:
-            chunk = f"event: {event_name}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n".encode("utf-8")
+            chunk = f"event: {event_name}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n".encode()
             try:
                 self.wfile.write(chunk)
                 self.wfile.flush()
@@ -1205,13 +1206,13 @@ class _ChronoHandler(BaseHTTPRequestHandler):
                 raw_scope = str(body.get("scope", self.runtime.cfg.default_scope))
                 scope = sanitize_scope(raw_scope)
                 nodes = mem.list_nodes(scope=scope, state="active", limit=100_000)
-                removed = 0
+                removed_count = 0
                 for n in nodes:
                     if n.scope == scope and mem.delete(n.id, agent_id=agent_id, reason="delete_all"):
-                        removed += 1
-                self.runtime.tracker.record(agent_id=agent_id, op="delete", scope=scope, summary=f"delete_all count={removed}", ok=True)
+                        removed_count += 1
+                self.runtime.tracker.record(agent_id=agent_id, op="delete", scope=scope, summary=f"delete_all count={removed_count}", ok=True)
                 mem.persist_stats()
-                self._send_json(HTTPStatus.OK, {"ok": True, "scope": scope, "deleted": removed})
+                self._send_json(HTTPStatus.OK, {"ok": True, "scope": scope, "deleted": removed_count})
                 return
 
             if path == "/v1/explain":

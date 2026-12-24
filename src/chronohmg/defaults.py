@@ -6,7 +6,7 @@ import hashlib
 import math
 import re
 
-from .constraints import CONSTRAINT_RE, JSONChatClient, detect_constraint_semantic
+from .constraints import CONSTRAINT_RE, JSONChatClient, detect_constraint_semantic, semantic_client_from_env
 from .encoding import l2_normalize
 from .models import CandidateDraft
 from .protocols import Embedder
@@ -231,12 +231,17 @@ class RuleExtractor:
                 )
 
         # Optional semantic constraint check (never invokes remote LLM unless allow_remote_semantic=True)
-        if self.semantic_embedder is not None or (self.semantic_llm_client is not None and self.allow_remote_semantic):
+        llm_client, allow_remote = self.semantic_llm_client, self.allow_remote_semantic
+        if llm_client is None:
+            # Fresh per sentence, so a long-running daemon never exhausts the budget.
+            llm_client = semantic_client_from_env()
+            allow_remote = llm_client is not None
+        if self.semantic_embedder is not None or (llm_client is not None and allow_remote):
             det = detect_constraint_semantic(
                 s,
                 embedder=self.semantic_embedder,
-                llm_client=self.semantic_llm_client,
-                allow_remote=self.allow_remote_semantic,
+                llm_client=llm_client,
+                allow_remote=allow_remote,
                 threshold=self.semantic_threshold,
                 use_rule_fallback=False,
             )

@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import math
+import os
 import re
+import time
 from dataclasses import dataclass
 from typing import Any, Protocol
 
 from .models import ChronoHMGError
 from .protocols import Embedder
+from .redact import scan_and_redact
 
 _CONSTRAINT_VERBS = (
     r"(?:touch|edit|modify|change|break|delete|remove|push|force[- ]?push|commit|alter|"
@@ -196,4 +199,34 @@ def detect_constraint_semantic(
         score=1.0 if matched else 0.0,
         reason="regex_rule_match" if matched else "no_rule_match",
     )
+
+
+
+class _BudgetedClient:
+    """Cap LLM calls and total time so hooks stay fast; redact before sending."""
+
+    def __init__(self, inner: JSONChatClient, max_calls: int = 15, max_seconds: float = 8.0) -> None:
+        self._inner = inner
+        self._calls_left = max_calls
+        self._deadline = time.monotonic() + max_seconds
+
+    def chat_json(self, system: str, user: str, temperature: float = 0.0) -> dict[str, Any]:
+        """Classify one redacted sentence within the call budget."""
+        if self._calls_left <= 0 or time.monotonic() > self._deadline:
+            raise ChronoHMGError("semantic constraint budget used up")
+        self._calls_left -= 1
+        try:
+            return self._inner.chat_json(system, scan_and_redact(user).sanitized, temperature=temperature)
+        except ChronoHMGError:
+            self._calls_left = 0
+            raise
+
+
+def semantic_client_from_env() -> JSONChatClient | None:
+    """Return an LLM client only when ``CHRONOHMG_SEMANTIC_CONSTRAINTS=llm`` is set."""
+    if os.environ.get("CHRONOHMG_SEMANTIC_CONSTRAINTS", "").lower() != "llm":
+        return None
+    from .adapters.openai_compat import OpenAICompatClient
+
+    return _BudgetedClient(OpenAICompatClient(timeout=3.0, max_retries=0))
 

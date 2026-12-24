@@ -14,7 +14,8 @@ import pytest
 
 from chronohmg import MemoryOS
 from chronohmg.daemon import DaemonConfig, MCPServer, create_http_server, render_dashboard
-from chronohmg.daemon.cli import build_ide_configs, main as daemon_main
+from chronohmg.daemon.cli import build_ide_configs
+from chronohmg.daemon.cli import main as daemon_main
 
 
 def _http_req(url: str, *, method: str = "GET", body: dict | None = None, token: str | None = None) -> tuple[int, dict]:

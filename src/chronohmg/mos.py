@@ -172,7 +172,7 @@ class MemoryOS:
         """Close the underlying SQLite store and checkpoint WAL if on disk."""
         self.store.close()
 
-    def __enter__(self) -> "MemoryOS":
+    def __enter__(self) -> MemoryOS:
         return self
 
     def __exit__(self, *_exc: object) -> None:
@@ -463,9 +463,9 @@ class MemoryOS:
                 hot_hits.append((sim, mid))
         hot_hits.sort(key=lambda x: x[0], reverse=True)
         for sim, mid in hot_hits[:8]:
-            existing = self.store.get_node(mid)
-            if existing is not None and existing.state != LifecycleState.ARCHIVED:
-                competitors.append((existing, sim))
+            node = self.store.get_node(mid)
+            if node is not None and node.state != LifecycleState.ARCHIVED:
+                competitors.append((node, sim))
                 seen_ids.add(mid)
         competitors.sort(key=lambda x: x[1], reverse=True)
 
