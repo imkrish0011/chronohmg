@@ -1,0 +1,117 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 390" width="960" height="390" role="img" aria-label="ChronoHMG Local Architecture Diagram">
+  <defs>
+    <linearGradient id="bgGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0B0B0D"/>
+      <stop offset="100%" stop-color="#111114"/>
+    </linearGradient>
+    <linearGradient id="accentGrad" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#FF5D1F"/>
+      <stop offset="100%" stop-color="#FF834D"/>
+    </linearGradient>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 8 5 L 0 9 z" fill="#52525B"/>
+    </marker>
+    <marker id="arrowAccent" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 8 5 L 0 9 z" fill="#FF5D1F"/>
+    </marker>
+    <style>
+      .label { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Helvetica, Arial, sans-serif; }
+      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+    </style>
+  </defs>
+
+  <!-- Canvas -->
+  <rect width="960" height="390" rx="18" fill="url(#bgGrad)" stroke="#232329" stroke-width="1.5"/>
+
+  <!-- Subtle dot grid -->
+  <pattern id="dots" x="0" y="0" width="24" height="24" patternUnits="userSpaceOnUse">
+    <circle cx="2" cy="2" r="0.8" fill="#232329"/>
+  </pattern>
+  <rect width="960" height="390" rx="18" fill="url(#dots)" opacity="0.55"/>
+
+  <!-- Header -->
+  <text x="36" y="36" class="label" font-size="11" font-weight="600" letter-spacing="1.4" fill="#FF5D1F">LOCAL-FIRST ARCHITECTURE  ·  ZERO RUNTIME DEPENDENCIES</text>
+  <text x="924" y="36" text-anchor="end" class="mono" font-size="11" fill="#71717A">127.0.0.1:7437</text>
+
+  <!-- Row 1: Coding Agents -->
+  <g transform="translate(36, 58)">
+    <!-- Claude Code -->
+    <rect x="0" y="0" width="136" height="48" rx="10" fill="#16161A" stroke="#22C55E" stroke-opacity="0.55" stroke-width="1.2"/>
+    <circle cx="16" cy="18" r="4" fill="#22C55E"/>
+    <text x="27" y="22" class="label" font-size="12" font-weight="600" fill="#F4F4F5">Claude Code</text>
+    <text x="16" y="37" class="mono" font-size="9.5" fill="#A1A1AA">5 hooks · JSONL</text>
+
+    <!-- Codex CLI -->
+    <rect x="150" y="0" width="136" height="48" rx="10" fill="#16161A" stroke="#27272E" stroke-width="1.2"/>
+    <circle cx="166" cy="18" r="4" fill="#22C55E"/>
+    <text x="177" y="22" class="label" font-size="12" font-weight="600" fill="#F4F4F5">Codex CLI</text>
+    <text x="166" y="37" class="mono" font-size="9.5" fill="#A1A1AA">rollout · MCP</text>
+
+    <!-- OpenCode -->
+    <rect x="300" y="0" width="136" height="48" rx="10" fill="#16161A" stroke="#27272E" stroke-width="1.2"/>
+    <circle cx="316" cy="18" r="4" fill="#22C55E"/>
+    <text x="327" y="22" class="label" font-size="12" font-weight="600" fill="#F4F4F5">OpenCode</text>
+    <text x="316" y="37" class="mono" font-size="9.5" fill="#A1A1AA">SQLite · MCP</text>
+
+    <!-- Cursor -->
+    <rect x="450" y="0" width="136" height="48" rx="10" fill="#16161A" stroke="#27272E" stroke-width="1.2"/>
+    <circle cx="466" cy="18" r="4" fill="#22C55E"/>
+    <text x="477" y="22" class="label" font-size="12" font-weight="600" fill="#F4F4F5">Cursor</text>
+    <text x="466" y="37" class="mono" font-size="9.5" fill="#A1A1AA">JSONL · MCP</text>
+
+    <!-- Antigravity -->
+    <rect x="600" y="0" width="136" height="48" rx="10" fill="#16161A" stroke="#27272E" stroke-width="1.2"/>
+    <circle cx="616" cy="18" r="4" fill="#22C55E"/>
+    <text x="627" y="22" class="label" font-size="12" font-weight="600" fill="#F4F4F5">Antigravity</text>
+    <text x="616" y="37" class="mono" font-size="9.5" fill="#A1A1AA">logs · MCP</text>
+
+    <!-- Claude Desktop -->
+    <rect x="750" y="0" width="138" height="48" rx="10" fill="#16161A" stroke="#27272E" stroke-width="1.2" stroke-dasharray="4 3"/>
+    <circle cx="766" cy="18" r="4" fill="#71717A"/>
+    <text x="777" y="22" class="label" font-size="12" font-weight="600" fill="#D4D4D8">Claude Desktop</text>
+    <text x="766" y="37" class="mono" font-size="9.5" fill="#71717A">MCP only</text>
+  </g>
+
+  <!-- Connector lines: Agents -> Harvester / Daemon -->
+  <path d="M 104 106 L 104 134" stroke="#22C55E" stroke-opacity="0.7" stroke-width="1.4" marker-end="url(#arrow)"/>
+  <path d="M 254 106 L 254 134" stroke="#52525B" stroke-width="1.3" marker-end="url(#arrow)"/>
+  <path d="M 404 106 L 404 134" stroke="#52525B" stroke-width="1.3" marker-end="url(#arrow)"/>
+  <path d="M 554 106 L 554 134" stroke="#52525B" stroke-width="1.3" marker-end="url(#arrow)"/>
+  <path d="M 704 106 L 704 134" stroke="#52525B" stroke-width="1.3" marker-end="url(#arrow)"/>
+  <path d="M 855 106 L 855 212 L 842 212" fill="none" stroke="#52525B" stroke-width="1.2" stroke-dasharray="4 3" marker-end="url(#arrow)"/>
+
+  <!-- Row 2: Harvester -->
+  <rect x="36" y="138" width="760" height="52" rx="11" fill="#141418" stroke="#2A2A32" stroke-width="1.2"/>
+  <rect x="36" y="138" width="4" height="52" rx="2" fill="#22C55E"/>
+  <text x="58" y="160" class="label" font-size="13" font-weight="600" fill="#F4F4F5">Deterministic Session Harvester</text>
+  <text x="274" y="160" class="mono" font-size="10.5" fill="#71717A">chronohmg.daemon.harvester</text>
+  <text x="58" y="178" class="label" font-size="11" fill="#A1A1AA">Read-only transcript parsing  ·  git status / diff --stat  ·  Secret redaction before storage  ·  Zero LLM calls</text>
+
+  <!-- Arrow Harvester -> Daemon -->
+  <path d="M 416 190 L 416 210" stroke="#FF5D1F" stroke-width="1.6" marker-end="url(#arrowAccent)"/>
+
+  <!-- Row 3: Daemon Core -->
+  <rect x="36" y="214" width="888" height="62" rx="12" fill="#191310" stroke="#FF5D1F" stroke-opacity="0.7" stroke-width="1.4"/>
+  <rect x="54" y="232" width="26" height="26" rx="7" fill="url(#accentGrad)"/>
+  <text x="67" y="250" text-anchor="middle" class="mono" font-size="13" font-weight="700" fill="#0B0B0D">c*</text>
+  <text x="94" y="241" class="label" font-size="14" font-weight="700" fill="#F4F4F5">chronohmgd  Local Daemon</text>
+  <text x="302" y="241" class="mono" font-size="10.5" fill="#FF834D">loopback-only · daemon.token · Host/Origin/JSON guards</text>
+  <text x="94" y="260" class="label" font-size="11.2" fill="#D4D4D8">HTTP JSON API  ·  Live SSE (/v1/stream)  ·  Zero-CDN Control Center (/ui)  ·  MCP JSON-RPC 2.0 stdio bridge</text>
+
+  <!-- Connectors Daemon -> Storage -->
+  <path d="M 250 276 L 250 298" stroke="#52525B" stroke-width="1.4" marker-end="url(#arrow)"/>
+  <path d="M 700 276 L 700 298" stroke="#FF5D1F" stroke-opacity="0.85" stroke-width="1.4" marker-end="url(#arrowAccent)"/>
+
+  <!-- Row 4: Two Storage Layers -->
+  <!-- Left: Session Checkpoints -->
+  <rect x="36" y="302" width="428" height="66" rx="11" fill="#141418" stroke="#2A2A32" stroke-width="1.2"/>
+  <text x="56" y="324" class="label" font-size="12.5" font-weight="600" fill="#F4F4F5">Session Checkpoints &amp; Cursors</text>
+  <text x="56" y="342" class="label" font-size="10.8" fill="#A1A1AA">Budgeted handoff briefs with source &amp; age tags.</text>
+  <text x="56" y="357" class="mono" font-size="9.5" fill="#71717A">Isolated from confidence gates — active tasks never drop</text>
+
+  <!-- Right: Long-Term MemoryOS -->
+  <rect x="480" y="302" width="444" height="66" rx="11" fill="#141418" stroke="#2A2A32" stroke-width="1.2"/>
+  <text x="500" y="324" class="label" font-size="12.5" font-weight="600" fill="#F4F4F5">Long-Term MemoryOS  (SQLite WAL)</text>
+  <text x="500" y="342" class="label" font-size="10.8" fill="#A1A1AA">FTS5 hybrid recall  ·  Beta confidence  ·  Scoped forks</text>
+  <text x="500" y="357" class="mono" font-size="9.5" fill="#71717A">Bi-temporal τ rollback  ·  SHA-256 cold archive.jsonl</text>
+</svg>
